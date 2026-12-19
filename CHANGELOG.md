@@ -5,6 +5,7 @@ All notable changes are recorded here. Versions follow [Semantic Versioning](htt
 ## Unreleased
 
 - Notifications are now the platform administrator's alone. Resellers no longer have a Notifications tab or their own email, Discord and Telegram settings; what they had saved is deleted, along with its encrypted secrets and linked Telegram chat. Their clients still get every email they got before, now sent through the platform's SMTP, with links to their reseller's address. The platform's Discord channel and Telegram chat hear about every environment, and its delivery log shows every delivery. The `/api/v1/reseller/notifications` routes are removed.
+- Choose what Discord and Telegram get. Notifications list every kind of notice (new request, approved, rejected, downloading, available; new issue, new comment, in progress, resolved, closed, reopened) with a switch per channel. Issue comments and status changes can now reach the channels; existing settings keep what they posted before, requests and new issues. Reopened issues are now worded as such.
 
 ## 2.4.0 - 2026-11-28
 
