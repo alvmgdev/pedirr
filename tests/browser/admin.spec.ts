@@ -225,9 +225,76 @@ test("the platform sets its Telegram bot with a token that is never shown again"
   expect(sent.telegramToken).toBe(token);
   await expect(page.getByLabel("Telegram bot token")).toHaveValue("");
   await expect(page.getByText("Bot: @PedirrAvisosBot.")).toBeVisible();
-  // With a bot, the platform links its own group or channel like any environment.
+  // With a bot, the platform can link its group or channel.
   await expect(page.getByRole("button", { name: "Link a group or channel" })).toBeVisible();
   await expect(page.getByLabel("Enable Telegram notifications")).toBeVisible();
+});
+
+test("the platform links its Telegram group by posting a one-time code", async ({ page }) => {
+  const settings = {
+    emailEnabled: false,
+    smtpHost: "",
+    smtpPort: 587,
+    smtpSecurity: "starttls",
+    smtpUser: "",
+    emailFrom: "",
+    discordEnabled: false,
+    discordLocale: "en",
+    hasSmtpPassword: false,
+    hasDiscordWebhook: false,
+    telegramEnabled: false,
+    telegramLocale: "en",
+    telegramBot: "PedirrAvisosBot",
+    hasTelegramToken: true,
+    telegramChat: null,
+    telegramLinkPending: false,
+  };
+  let stage: "idle" | "pending" | "linked" = "idle";
+  let readsWhilePending = 0;
+  const writes: string[] = [];
+  await page.route("**/api/v1/**", (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith("/auth/me")) {
+      return route.fulfill({ json: admin });
+    }
+    if (path.endsWith("/auth/csrf")) {
+      return route.fulfill({ json: { token: "test-token" } });
+    }
+    if (path.endsWith("/notifications/deliveries")) {
+      return route.fulfill({ json: [] });
+    }
+    if (path.endsWith("/notifications/telegram/link") && request.method() === "POST") {
+      writes.push("link");
+      stage = "pending";
+      return route.fulfill({
+        json: { code: "7F3K9QAB", bot: "PedirrAvisosBot", expiresInSeconds: 1800 },
+      });
+    }
+    // The code is posted in the group after a couple of looks.
+    if (stage === "pending" && ++readsWhilePending > 1) {
+      stage = "linked";
+    }
+    return route.fulfill({
+      json: {
+        ...settings,
+        telegramLinkPending: stage === "pending",
+        telegramChat: stage === "linked" ? { title: "Pedirr Alerts" } : null,
+      },
+    });
+  });
+  await page.goto("/admin?tab=notifications");
+  await page.getByRole("tab", { name: /Telegram/ }).click();
+  await expect(page.getByText("No group or channel linked yet.")).toBeVisible();
+  await page.getByRole("button", { name: "Link a group or channel" }).click();
+  const steps = page.getByRole("status").filter({ hasText: "/link" });
+  await expect(steps).toContainText("add @PedirrAvisosBot to your group or channel");
+  await expect(steps.locator("code")).toHaveText("/link 7F3K9QAB");
+  // Once the code is used, the panel shows the chat and drops the code.
+  await expect(page.getByText("Pedirr Alerts", { exact: true })).toBeVisible({ timeout: 10000 });
+  await expect(page.getByText("/link 7F3K9QAB")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Link another group or channel" })).toBeVisible();
+  expect(writes).toEqual(["link"]);
 });
 
 /** A configured Sportarr whose lists either load or fail to. */
