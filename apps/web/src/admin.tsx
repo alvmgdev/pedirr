@@ -714,6 +714,8 @@ function SportarrSettings() {
 }
 type NotificationsConfig = {
   emailEnabled: boolean;
+  hasSmtpPassword: boolean;
+  hasDiscordWebhook: boolean;
   smtpHost: string;
   smtpPort: number;
   smtpSecurity: string;
@@ -973,6 +975,95 @@ function NoticeChoices({ value }: { value: NotificationsConfig }) {
 }
 /** The platform's notification settings: the only ones, for every environment. */
 const NOTIFICATIONS = "/admin/settings/notifications";
+/** Posts a test message with the saved settings, so the administrator sees the channel works. */
+function TestMessage({
+  channel,
+  ready,
+  missing,
+}: {
+  channel: "discord" | "telegram";
+  ready: boolean;
+  missing: string;
+}) {
+  const { t } = useTranslation();
+  const test = useMutation({
+    mutationFn: () => api<{ sent: boolean }>(`${NOTIFICATIONS}/test`, "POST", { channel }),
+  });
+  const name = channel === "discord" ? "Discord" : "Telegram";
+  return (
+    <div className="test-message">
+      <button
+        type="button"
+        className="quiet"
+        disabled={!ready || test.isPending}
+        onClick={() => test.mutate()}
+      >
+        {t("sendTestMessage")}
+      </button>
+      <p className="muted">{ready ? t("testMessageHint") : t(missing)}</p>
+      {test.isSuccess && (
+        <p className="notice" role="status">
+          {t("testMessageSent", { channel: name })}
+        </p>
+      )}
+      <ErrorMessage error={test.error} />
+    </div>
+  );
+}
+/** The platform administrator's alternative to posting a code: the chat's ID or @username. */
+function ChatId({ onLinked }: { onLinked: (value: NotificationsConfig) => void }) {
+  const { t } = useTranslation();
+  const id = useId();
+  const [chatId, setChatId] = useState("");
+  const save = useMutation({
+    mutationFn: () =>
+      api<NotificationsConfig>(`${NOTIFICATIONS}/telegram/chat`, "PUT", { chatId: chatId.trim() }),
+    onSuccess: (value) => {
+      setChatId("");
+      onLinked(value);
+    },
+  });
+  const submit = () => {
+    if (chatId.trim()) {
+      save.mutate();
+    }
+  };
+  return (
+    <div className="chat-id">
+      <label htmlFor={id}>{t("telegramChatId")}</label>
+      <div className="chat-id-row">
+        {/* Outside the settings form's fields: it has no name, and Enter links instead of saving. */}
+        <input
+          id={id}
+          value={chatId}
+          maxLength={64}
+          placeholder="-1001234567890"
+          autoComplete="off"
+          aria-describedby={`${id}-hint`}
+          onChange={(event) => setChatId(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              submit();
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="quiet"
+          disabled={!chatId.trim() || save.isPending}
+          onClick={submit}
+        >
+          {t("telegramUseChat")}
+        </button>
+      </div>
+      <p className="muted" id={`${id}-hint`}>
+        {t("telegramChatIdHint")}
+      </p>
+      <ErrorMessage error={save.error} />
+    </div>
+  );
+}
 /** Telegram: the platform's bot posts to one group or channel, linked by posting a code there. */
 function TelegramSettings({ value, hidden }: { value: NotificationsConfig; hidden: boolean }) {
   const { t } = useTranslation();
@@ -1085,7 +1176,11 @@ function TelegramSettings({ value, hidden }: { value: NotificationsConfig; hidde
             </div>
           )}
           <ErrorMessage error={start.error ?? unlink.error} />
+          {!link && <ChatId onLinked={(updated) => client.setQueryData(key, updated)} />}
         </section>
+      )}
+      {available && (
+        <TestMessage channel="telegram" ready={Boolean(chat)} missing="testNeedsChat" />
       )}
     </section>
   );
@@ -1241,6 +1336,11 @@ export function NotificationSettings() {
               </select>
             </label>
           </div>
+          <TestMessage
+            channel="discord"
+            ready={value.hasDiscordWebhook}
+            missing="testNeedsWebhook"
+          />
         </section>
         <TelegramSettings value={value} hidden={channel !== "telegram"} />
         <NoticeChoices value={value} />

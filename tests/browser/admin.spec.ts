@@ -366,6 +366,82 @@ test("the platform links its Telegram group by posting a one-time code", async (
   expect(writes).toEqual(["link"]);
 });
 
+test("the platform links Telegram by chat ID and sends test messages", async ({ page }) => {
+  let settings = {
+    emailEnabled: false,
+    smtpHost: "",
+    smtpPort: 587,
+    smtpSecurity: "starttls",
+    smtpUser: "",
+    emailFrom: "",
+    discordEnabled: false,
+    discordLocale: "en",
+    hasSmtpPassword: false,
+    hasDiscordWebhook: false,
+    telegramEnabled: false,
+    telegramLocale: "en",
+    telegramBot: "PedirrAvisosBot",
+    hasTelegramToken: true,
+    telegramChat: null as { title: string } | null,
+    telegramLinkPending: false,
+    notices,
+    ...messageSettings,
+  };
+  const tests: string[] = [];
+  const chats: string[] = [];
+  await page.route("**/api/v1/**", (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith("/auth/me")) {
+      return route.fulfill({ json: admin });
+    }
+    if (path.endsWith("/auth/csrf")) {
+      return route.fulfill({ json: { token: "test-token" } });
+    }
+    if (path.endsWith("/notifications/deliveries")) {
+      return route.fulfill({ json: [] });
+    }
+    if (path.endsWith("/notifications/telegram/chat")) {
+      const { chatId } = request.postDataJSON();
+      chats.push(chatId);
+      if (chatId !== "-1001234567890") {
+        return route.fulfill({
+          status: 400,
+          json: { code: "TELEGRAM_CHAT_NOT_FOUND", message: "Not there" },
+        });
+      }
+      settings = { ...settings, telegramChat: { title: "Pedirr Alerts" } };
+      return route.fulfill({ json: settings });
+    }
+    if (path.endsWith("/notifications/test")) {
+      tests.push(request.postDataJSON().channel);
+      return route.fulfill({ json: { sent: true } });
+    }
+    return route.fulfill({ json: settings });
+  });
+  await page.goto("/admin?tab=notifications");
+  // Discord cannot be tested before it has a webhook.
+  await page.getByRole("tab", { name: /Discord/ }).click();
+  const discordPanel = page.getByRole("tabpanel", { name: /Discord/ });
+  await expect(discordPanel.getByRole("button", { name: "Send a test message" })).toBeDisabled();
+  await expect(discordPanel.getByText("Save a webhook to send a test message.")).toBeVisible();
+  await page.getByRole("tab", { name: /Telegram/ }).click();
+  const panel = page.getByRole("tabpanel", { name: /Telegram/ });
+  await expect(panel.getByRole("button", { name: "Send a test message" })).toBeDisabled();
+  const chatId = panel.getByLabel("Or enter the chat ID");
+  await chatId.fill("-42");
+  await chatId.press("Enter");
+  await expect(panel.getByText("The bot is not in that group or channel")).toBeVisible();
+  await chatId.fill(" -1001234567890 ");
+  await panel.getByRole("button", { name: "Use this chat" }).click();
+  await expect(panel.getByText("Pedirr Alerts", { exact: true })).toBeVisible();
+  await expect(chatId).toHaveValue("");
+  expect(chats).toEqual(["-42", "-1001234567890"]);
+  await panel.getByRole("button", { name: "Send a test message" }).click();
+  await expect(panel.getByRole("status")).toHaveText("Test message sent: check Telegram.");
+  expect(tests).toEqual(["telegram"]);
+});
+
 /** A configured Sportarr whose lists either load or fail to. */
 async function savedSportarr(page: import("@playwright/test").Page, reachable: boolean) {
   const tests: unknown[] = [];
