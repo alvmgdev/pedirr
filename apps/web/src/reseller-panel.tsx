@@ -1,10 +1,9 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api, client, isExpired, type User, PASSWORD_MIN_LENGTH, type ListedUser } from "./api";
 import { limits, UserLimits } from "./fields";
 import { Address } from "./resellers";
-import { NotificationSettings } from "./admin";
 import {
   ErrorMessage,
   Loading,
@@ -34,8 +33,6 @@ const useOverview = () =>
 /** The reseller administrator's panel: its address, package and clients. */
 export function ResellerPanel() {
   const { t } = useTranslation();
-  const [params] = useSearchParams();
-  const tab = params.get("tab") === "notifications" ? "notifications" : "clients";
   const overview = useOverview();
   const list = useListParams();
   const path = "/reseller/clients?" + list.query(ACCOUNT_LIST_KEYS);
@@ -54,111 +51,98 @@ export function ResellerPanel() {
   const full = info.maxUsers !== null && info.clients >= info.maxUsers;
   return (
     <>
-      <PageHeader
-        title={t(tab === "clients" ? "clientsTitle" : "notifications")}
-        trail={[{ label: t("admin"), to: "/admin" }]}
-      />
-      {/* The same side menu as the platform's administration, with the reseller's sections. */}
+      <PageHeader title={t("clientsTitle")} trail={[{ label: t("admin"), to: "/admin" }]} />
       <div className="admin-layout">
         <nav className="admin-menu" aria-label={t("admin")}>
           <div className="admin-menu-group">
             <h2>{info.name}</h2>
             <ul>
-              {(["clients", "notifications"] as const).map((item) => (
-                <li key={item}>
-                  <Link to={`/admin?tab=${item}`} aria-current={tab === item ? "page" : undefined}>
-                    {t(item === "clients" ? "clientsTitle" : "notifications")}
-                  </Link>
-                </li>
-              ))}
+              <li>
+                <Link to="/admin" aria-current="page">
+                  {t("clientsTitle")}
+                </Link>
+              </li>
             </ul>
           </div>
         </nav>
         <div className="admin-content">
           <div className="content-toolbar">
-            <p>{t(tab === "clients" ? "resellerPanelIntro" : "resellerNotificationsHint")}</p>
-            {tab === "clients" &&
-              (full ? (
-                <span className="muted">{t("clientLimitReached")}</span>
-              ) : (
-                <Link className="button-link" to="/admin/clients/new">
-                  {t("createClient")}
-                </Link>
-              ))}
+            <p>{t("resellerPanelIntro")}</p>
+            {full ? (
+              <span className="muted">{t("clientLimitReached")}</span>
+            ) : (
+              <Link className="button-link" to="/admin/clients/new">
+                {t("createClient")}
+              </Link>
+            )}
           </div>
-          {tab === "notifications" ? (
-            <NotificationSettings base="/reseller/notifications" />
-          ) : (
-            <div className="form-stack">
-              <Address code={info.code} hint="clientAddressHint" />
-              <section className="panel">
-                <h2>{t("yourPackage")}</h2>
-                {info.package ? (
-                  <>
-                    <p>{info.package.name}</p>
-                    <p className="muted">
-                      {info.package.plans.map((plan) => plan.name).join(", ") ||
-                        t("noPlansInPackage")}
-                    </p>
-                  </>
-                ) : (
-                  <p className="muted">{t("noPackageYet")}</p>
-                )}
-              </section>
-              <section>
-                <p className="muted">
-                  {info.maxUsers === null
-                    ? t("clients", { count: info.clients })
-                    : t("clientsOf", { count: info.clients, max: info.maxUsers })}
-                </p>
-                {info.clients > 0 && (
-                  <AccountFilters list={list} plans={info.package?.plans ?? []} />
-                )}
-                {clients.isPending ? (
-                  <Loading />
-                ) : clients.error ? (
-                  <ErrorMessage error={clients.error} />
-                ) : clients.data.items.length === 0 ? (
-                  <p className="empty">{t(info.clients > 0 ? "noMatches" : "noClients")}</p>
-                ) : (
-                  <div className="user-list">
-                    <p className="list-note">
-                      <strong>{t("accounts", { count: clients.data.total })}</strong>
-                      {t("weeklyListNote")} <WeeklyLimitInfo />
-                    </p>
-                    <RecordTable
-                      label={t("clientsTitle")}
-                      className="client-table"
-                      sort={accountSort(list)}
-                      columns={[
-                        { label: t("colEmail"), sort: "email" },
-                        t("colPlan"),
-                        t("colWeekly"),
-                        { label: t("colExpires"), sort: "expires" },
-                        t("colStatus"),
-                      ]}
-                      rows={clients.data.items.map((item) => ({
-                        key: item.id,
-                        to: `/admin/clients/${item.id}`,
-                        cells: [
-                          item.email,
-                          item.plan?.name ?? t("noPlanShort"),
-                          <WeeklyUsage key="weekly" user={item} />,
-                          <ExpiresOn key="expires" user={item} />,
-                          t(!item.active ? "inactive" : isExpired(item) ? "expired" : "active"),
-                        ],
-                      }))}
-                    />
-                  </div>
-                )}
-                <Pager
-                  page={list.page}
-                  more={list.page * 50 < (clients.data?.total ?? 0)}
-                  onChange={(page) => list.set({ page: String(page) })}
-                />
-              </section>
-            </div>
-          )}
+          <div className="form-stack">
+            <Address code={info.code} hint="clientAddressHint" />
+            <section className="panel">
+              <h2>{t("yourPackage")}</h2>
+              {info.package ? (
+                <>
+                  <p>{info.package.name}</p>
+                  <p className="muted">
+                    {info.package.plans.map((plan) => plan.name).join(", ") ||
+                      t("noPlansInPackage")}
+                  </p>
+                </>
+              ) : (
+                <p className="muted">{t("noPackageYet")}</p>
+              )}
+            </section>
+            <section>
+              <p className="muted">
+                {info.maxUsers === null
+                  ? t("clients", { count: info.clients })
+                  : t("clientsOf", { count: info.clients, max: info.maxUsers })}
+              </p>
+              {info.clients > 0 && <AccountFilters list={list} plans={info.package?.plans ?? []} />}
+              {clients.isPending ? (
+                <Loading />
+              ) : clients.error ? (
+                <ErrorMessage error={clients.error} />
+              ) : clients.data.items.length === 0 ? (
+                <p className="empty">{t(info.clients > 0 ? "noMatches" : "noClients")}</p>
+              ) : (
+                <div className="user-list">
+                  <p className="list-note">
+                    <strong>{t("accounts", { count: clients.data.total })}</strong>
+                    {t("weeklyListNote")} <WeeklyLimitInfo />
+                  </p>
+                  <RecordTable
+                    label={t("clientsTitle")}
+                    className="client-table"
+                    sort={accountSort(list)}
+                    columns={[
+                      { label: t("colEmail"), sort: "email" },
+                      t("colPlan"),
+                      t("colWeekly"),
+                      { label: t("colExpires"), sort: "expires" },
+                      t("colStatus"),
+                    ]}
+                    rows={clients.data.items.map((item) => ({
+                      key: item.id,
+                      to: `/admin/clients/${item.id}`,
+                      cells: [
+                        item.email,
+                        item.plan?.name ?? t("noPlanShort"),
+                        <WeeklyUsage key="weekly" user={item} />,
+                        <ExpiresOn key="expires" user={item} />,
+                        t(!item.active ? "inactive" : isExpired(item) ? "expired" : "active"),
+                      ],
+                    }))}
+                  />
+                </div>
+              )}
+              <Pager
+                page={list.page}
+                more={list.page * 50 < (clients.data?.total ?? 0)}
+                onChange={(page) => list.set({ page: String(page) })}
+              />
+            </section>
+          </div>
         </div>
       </div>
     </>

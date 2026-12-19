@@ -137,8 +137,6 @@ const en = {
     "Give this address to your clients: they sign in there with the account you create.",
   issueReadOnly:
     "You can follow your clients' issues here; the platform answers and resolves them.",
-  resellerNotificationsHint:
-    "Your clients and you are notified by email and Discord through these settings only. Without them, nobody of yours is notified.",
   yourPackage: "Your package",
   noPackageYet: "You have no package yet, so there are no plans to give. Ask the platform.",
   clientsTitle: "Clients",
@@ -275,15 +273,13 @@ const en = {
   sending: "Sending",
   pending: "Pending",
   notificationHelp:
-    "Only new notices are sent after you enable a channel. Email uses each user’s language.",
+    "These settings cover every environment: resellers' clients get their emails from here too, with links to their reseller's address. Only new notices are sent after you enable a channel. Email uses each user’s language.",
   discordDestination: "Configured Discord channel",
   telegramEnabled: "Enable Telegram notifications",
   telegramToken: "Telegram bot token",
   telegramLocale: "Telegram language",
-  telegramTokenHint:
-    "Create a bot with @BotFather in Telegram and paste the token it gives you. Every environment posts with this bot.",
+  telegramTokenHint: "Create a bot with @BotFather in Telegram and paste the token it gives you.",
   telegramBotIs: "Bot: @{{bot}}. Paste a new token only to replace it.",
-  telegramNotAvailable: "Telegram is not available yet: the platform has not set up its bot.",
   telegramLinked: "Linked to {{title}}.",
   telegramNotLinked: "No group or channel linked yet.",
   telegramLink: "Link a group or channel",
@@ -326,8 +322,9 @@ const en = {
   channelOn: "On",
   channelOff: "Off",
   emailEnabledHint: "Each person gets news about their requests and issues, in their language.",
-  discordEnabledHint: "Requests and new issues, posted to one channel.",
-  telegramEnabledHint: "Requests and new issues, posted to the linked group or channel.",
+  discordEnabledHint: "Requests and new issues from every environment, posted to one channel.",
+  telegramEnabledHint:
+    "Requests and new issues from every environment, posted to the linked group or channel.",
   telegramChatHeading: "Group or channel",
   telegramLinkedHint: "Linked",
   login: "Sign in",
@@ -658,8 +655,6 @@ const es: Record<keyof typeof en, string> = {
     "Pásales esta dirección a tus clientes: entran por ahí con la cuenta que les crees.",
   issueReadOnly:
     "Aquí puedes seguir las incidencias de tus clientes; las responde y resuelve la plataforma.",
-  resellerNotificationsHint:
-    "Tus clientes y tú recibís los avisos por email y Discord solo con esta configuración. Sin ella, nadie de los tuyos recibe avisos.",
   yourPackage: "Tu paquete",
   noPackageYet: "Aún no tienes paquete, así que no hay planes que dar. Pídelo a la plataforma.",
   clientsTitle: "Clientes",
@@ -799,15 +794,13 @@ const es: Record<keyof typeof en, string> = {
   sending: "Enviando",
   pending: "Pendiente",
   notificationHelp:
-    "Solo se envían avisos nuevos tras activar un canal. El email usa el idioma de cada usuario.",
+    "Esta configuración cubre todos los entornos: los clientes de los resellers también reciben sus emails desde aquí, con enlaces a la dirección de su reseller. Solo se envían avisos nuevos tras activar un canal. El email usa el idioma de cada usuario.",
   discordDestination: "Canal de Discord configurado",
   telegramEnabled: "Activar avisos en Telegram",
   telegramToken: "Token del bot de Telegram",
   telegramLocale: "Idioma de Telegram",
-  telegramTokenHint:
-    "Crea un bot con @BotFather en Telegram y pega el token que te da. Todos los entornos publican con este bot.",
+  telegramTokenHint: "Crea un bot con @BotFather en Telegram y pega el token que te da.",
   telegramBotIs: "Bot: @{{bot}}. Pega un token nuevo solo para sustituirlo.",
-  telegramNotAvailable: "Telegram aún no está disponible: la plataforma no ha configurado su bot.",
   telegramLinked: "Vinculado a {{title}}.",
   telegramNotLinked: "Aún no hay ningún grupo o canal vinculado.",
   telegramLink: "Vincular un grupo o canal",
@@ -850,8 +843,10 @@ const es: Record<keyof typeof en, string> = {
   channelOn: "Activo",
   channelOff: "Apagado",
   emailEnabledHint: "Cada persona recibe novedades de sus peticiones e incidencias, en su idioma.",
-  discordEnabledHint: "Peticiones e incidencias nuevas, publicadas en un canal.",
-  telegramEnabledHint: "Peticiones e incidencias nuevas, publicadas en el grupo o canal vinculado.",
+  discordEnabledHint:
+    "Peticiones e incidencias nuevas de todos los entornos, publicadas en un canal.",
+  telegramEnabledHint:
+    "Peticiones e incidencias nuevas de todos los entornos, publicadas en el grupo o canal vinculado.",
   telegramChatHeading: "Grupo o canal",
   telegramLinkedHint: "Vinculado",
   login: "Iniciar sesión",

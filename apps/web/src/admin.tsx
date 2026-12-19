@@ -729,28 +729,17 @@ type NotificationsConfig = {
   telegramChat: { title: string } | null;
   telegramLinkPending: boolean;
 };
-/**
- * Telegram: the platform sets one bot for everyone; each environment links its own group or
- * channel by posting a one-time code there.
- */
-function TelegramSettings({
-  value,
-  base,
-  platform,
-  hidden,
-}: {
-  value: NotificationsConfig;
-  base: string;
-  platform: boolean;
-  hidden: boolean;
-}) {
+/** The platform's notification settings: the only ones, for every environment. */
+const NOTIFICATIONS = "/admin/settings/notifications";
+/** Telegram: the platform's bot posts to one group or channel, linked by posting a code there. */
+function TelegramSettings({ value, hidden }: { value: NotificationsConfig; hidden: boolean }) {
   const { t } = useTranslation();
-  const key = ["notification-settings", base];
+  const key = ["notification-settings"];
   const [issued, setIssued] = useState<{ code: string; bot: string } | null>(null);
   // The code stays on screen until the server says it was used or expired.
   const link = value.telegramLinkPending ? issued : null;
   const start = useMutation({
-    mutationFn: () => api<{ code: string; bot: string }>(`${base}/telegram/link`, "POST"),
+    mutationFn: () => api<{ code: string; bot: string }>(`${NOTIFICATIONS}/telegram/link`, "POST"),
     onSuccess: (code) => {
       client.setQueryData<NotificationsConfig>(key, (old) =>
         old ? { ...old, telegramLinkPending: true } : old,
@@ -759,12 +748,12 @@ function TelegramSettings({
     },
   });
   const unlink = useMutation({
-    mutationFn: () => api<NotificationsConfig>(`${base}/telegram/link`, "DELETE"),
+    mutationFn: () => api<NotificationsConfig>(`${NOTIFICATIONS}/telegram/link`, "DELETE"),
     onSuccess: (updated) => client.setQueryData(key, updated),
   });
   useQuery({
     queryKey: key,
-    queryFn: () => api<NotificationsConfig>(base),
+    queryFn: () => api<NotificationsConfig>(NOTIFICATIONS),
     enabled: link !== null,
     refetchInterval: 3000,
   });
@@ -785,30 +774,25 @@ function TelegramSettings({
           hint={t("telegramEnabledHint")}
         />
       )}
-      {!available && !platform && <p className="notice">{t("telegramNotAvailable")}</p>}
-      {(platform || available) && (
-        <div className="field-grid">
-          {platform && (
-            <div className="field-with-hint">
-              <Field name="telegramToken" type="password" secret />
-              <p className="muted">
-                {value.telegramBot
-                  ? t("telegramBotIs", { bot: value.telegramBot })
-                  : t("telegramTokenHint")}
-              </p>
-            </div>
-          )}
-          {available && (
-            <label>
-              {t("telegramLocale")}
-              <select name="telegramLocale" defaultValue={value.telegramLocale}>
-                <option value="en">English</option>
-                <option value="es">Español</option>
-              </select>
-            </label>
-          )}
+      <div className="field-grid">
+        <div className="field-with-hint">
+          <Field name="telegramToken" type="password" secret />
+          <p className="muted">
+            {value.telegramBot
+              ? t("telegramBotIs", { bot: value.telegramBot })
+              : t("telegramTokenHint")}
+          </p>
         </div>
-      )}
+        {available && (
+          <label>
+            {t("telegramLocale")}
+            <select name="telegramLocale" defaultValue={value.telegramLocale}>
+              <option value="en">English</option>
+              <option value="es">Español</option>
+            </select>
+          </label>
+        )}
+      </div>
       {available && (
         <section className="linked-chat-section" aria-labelledby="telegram-chat-title">
           <h2 id="telegram-chat-title">{t("telegramChatHeading")}</h2>
@@ -865,23 +849,18 @@ function TelegramSettings({
   );
 }
 /**
- * Email, Discord and Telegram settings, a tab each: the platform's at
- * /admin/settings/notifications, a reseller's own at /reseller/notifications. The tabs share one
- * form, so switching tabs keeps what was typed and one save covers all three.
+ * Email, Discord and Telegram settings, a tab each. The tabs share one form, so switching tabs
+ * keeps what was typed and one save covers all three.
  */
-export function NotificationSettings({
-  base = "/admin/settings/notifications",
-}: {
-  base?: string;
-}) {
+export function NotificationSettings() {
   const { t } = useTranslation();
   const [channel, setChannel] = useState<Channel>("email");
   const settings = useQuery({
-    queryKey: ["notification-settings", base],
-    queryFn: () => api<NotificationsConfig>(base),
+    queryKey: ["notification-settings"],
+    queryFn: () => api<NotificationsConfig>(NOTIFICATIONS),
   });
   const deliveries = useQuery({
-    queryKey: ["deliveries", base],
+    queryKey: ["deliveries"],
     queryFn: () =>
       api<
         {
@@ -891,11 +870,11 @@ export function NotificationSettings({
           status: string;
           attempts: number;
         }[]
-      >(`${base}/deliveries`),
+      >(`${NOTIFICATIONS}/deliveries`),
   });
   const save = useMutation({
-    mutationFn: (body: unknown) => api<NotificationsConfig>(base, "PUT", body),
-    onSuccess: (value) => client.setQueryData(["notification-settings", base], value),
+    mutationFn: (body: unknown) => api<NotificationsConfig>(NOTIFICATIONS, "PUT", body),
+    onSuccess: (value) => client.setQueryData(["notification-settings"], value),
   });
   if (settings.isPending) {
     return <Loading />;
@@ -1005,12 +984,7 @@ export function NotificationSettings({
             </label>
           </div>
         </section>
-        <TelegramSettings
-          value={value}
-          base={base}
-          platform={base === "/admin/settings/notifications"}
-          hidden={channel !== "telegram"}
-        />
+        <TelegramSettings value={value} hidden={channel !== "telegram"} />
         <div className="form-actions">
           <Feedback pending={save.isPending} error={save.error} saved={save.isSuccess} />
           <p className="muted">{t("credentialsHint")}</p>
