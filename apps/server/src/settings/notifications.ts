@@ -8,7 +8,6 @@ import {
   Injectable,
   Post,
   Put,
-  Req,
 } from "@nestjs/common";
 import { randomInt } from "node:crypto";
 import { ApiProperty } from "@nestjs/swagger";
@@ -23,21 +22,17 @@ import {
   Min,
   ValidateIf,
 } from "class-validator";
-import { Admin, AuthRequest, ResellerAdmin } from "../auth";
+import { Admin } from "../auth";
 import { Infrastructure } from "../infrastructure";
 import { PLATFORM_TENANT } from "../tenants";
 import { SecretBox } from "./secrets";
 import { TELEGRAM_TOKEN, telegramClient } from "../notifications/telegram";
 
 /**
- * Each environment has its own notification settings. The platform keeps the original key and
- * secret contexts, so settings saved before resellers existed still decrypt; a reseller's are
- * bound to its ID, so one reseller's secrets never decrypt as another's.
+ * Notifications are the platform's alone: its SMTP mails everyone, resellers' clients included,
+ * and its Discord and Telegram channels hear about every environment.
  */
-const settingKey = (tenantId: string) =>
-  tenantId === PLATFORM_TENANT ? "notifications" : `notifications:${tenantId}`;
-const secretContext = (name: string, tenantId: string) =>
-  tenantId === PLATFORM_TENANT ? name : `${name}:${tenantId}`;
+const SETTING_KEY = "notifications";
 
 export class NotificationInput {
   @ApiProperty() @IsBoolean() emailEnabled!: boolean;
@@ -96,7 +91,6 @@ export type NotificationConfig = Omit<
   Telegram & {
     smtpPassword: string;
     discordWebhook: string;
-    /** The platform's bot token; empty for resellers, who post with the platform's bot. */
     telegramToken: string;
     emailSince: string;
     discordSince: string;
@@ -114,8 +108,8 @@ export const TELEGRAM_LINK_SECONDS = 1800;
 export const telegramLinkKey = (code: string) => `pedirr:telegram:link:${code}`;
 /** Environments with an unused code, scored by when it expires; the bot is read only meanwhile. */
 export const TELEGRAM_PENDING = "pedirr:telegram:pending";
-/** An environment's current code, so a new one replaces it. */
-const codeKey = (tenantId: string) => `pedirr:telegram:code:${tenantId}`;
+/** The current code, so a new one replaces it. */
+const CODE_KEY = `pedirr:telegram:code:${PLATFORM_TENANT}`;
 const telegramNotConfigured = () =>
   new BadRequestException({
     code: "TELEGRAM_NOT_CONFIGURED",
@@ -150,10 +144,8 @@ export class NotificationSettings {
   /** How the bot token is checked with Telegram; replaced in tests. */
   telegram = telegramClient;
   constructor(private readonly infrastructure: Infrastructure) {}
-  private async stored(tenantId: string): Promise<Stored> {
-    const row = await this.infrastructure.db.setting.findUnique({
-      where: { key: settingKey(tenantId) },
-    });
+  private async stored(): Promise<Stored> {
+    const row = await this.infrastructure.db.setting.findUnique({ where: { key: SETTING_KEY } });
     const now = new Date().toISOString();
     // Settings saved before Telegram existed take its defaults.
     return {
@@ -179,19 +171,14 @@ export class NotificationSettings {
       ...(row?.value as Partial<Stored> | undefined),
     };
   }
-  private async write(tenantId: string, value: Stored) {
-    const key = settingKey(tenantId);
+  private async write(value: Stored) {
     await this.infrastructure.db.setting.upsert({
-      where: { key },
-      create: { key, value },
+      where: { key: SETTING_KEY },
+      create: { key: SETTING_KEY, value },
       update: { value },
     });
   }
-  /** The platform bot's @username, which every environment posts with. */
-  private async bot() {
-    return (await this.stored(PLATFORM_TENANT)).telegramBot;
-  }
-  async publicSettings(tenantId = PLATFORM_TENANT) {
+  async publicSettings() {
     const {
       encryptedPassword,
       encryptedWebhook,
@@ -200,28 +187,24 @@ export class NotificationSettings {
       telegramChatId,
       telegramChatTitle,
       ...settings
-    } = await this.stored(tenantId);
+    } = await this.stored();
     return {
       ...settings,
       hasSmtpPassword: Boolean(encryptedPassword),
       hasDiscordWebhook: Boolean(encryptedWebhook),
       hasTelegramToken: Boolean(encryptedTelegramToken),
-      telegramBot: tenantId === PLATFORM_TENANT ? telegramBot : await this.bot(),
+      telegramBot,
       telegramChat: telegramChatId ? { title: telegramChatTitle ?? telegramChatId } : null,
-      telegramLinkPending: Boolean(await this.infrastructure.redis.exists(codeKey(tenantId))),
+      telegramLinkPending: Boolean(await this.infrastructure.redis.exists(CODE_KEY)),
     };
   }
-  async configuration(tenantId = PLATFORM_TENANT): Promise<NotificationConfig> {
+  async configuration(): Promise<NotificationConfig> {
     const { encryptedPassword, encryptedWebhook, encryptedTelegramToken, ...settings } =
-      await this.stored(tenantId);
+      await this.stored();
     return {
       ...settings,
-      smtpPassword: encryptedPassword
-        ? this.box.decrypt(encryptedPassword, secretContext("smtp.password", tenantId))
-        : "",
-      discordWebhook: encryptedWebhook
-        ? this.box.decrypt(encryptedWebhook, secretContext("discord.webhook", tenantId))
-        : "",
+      smtpPassword: encryptedPassword ? this.box.decrypt(encryptedPassword, "smtp.password") : "",
+      discordWebhook: encryptedWebhook ? this.box.decrypt(encryptedWebhook, "discord.webhook") : "",
       telegramToken: encryptedTelegramToken
         ? this.box.decrypt(encryptedTelegramToken, "telegram.token")
         : "",
@@ -245,8 +228,8 @@ export class NotificationSettings {
       throw code === "TELEGRAM_TOKEN_INVALID" ? invalid() : error;
     }
   }
-  async save(input: NotificationInput, tenantId = PLATFORM_TENANT) {
-    const previous = await this.stored(tenantId);
+  async save(input: NotificationInput) {
+    const previous = await this.stored();
     if (input.emailEnabled && (!input.smtpHost || !/^[a-zA-Z0-9.-]+$/.test(input.smtpHost))) {
       throw new BadRequestException({
         code: "INVALID_SMTP_HOST",
@@ -266,12 +249,6 @@ export class NotificationSettings {
         message: "Provide a password when changing the SMTP connection",
       });
     }
-    if (tenantId !== PLATFORM_TENANT && input.telegramToken !== undefined) {
-      throw new BadRequestException({
-        code: "TELEGRAM_TOKEN_PLATFORM_ONLY",
-        message: "Only the platform sets the Telegram bot",
-      });
-    }
     const { smtpPassword, discordWebhook, telegramToken, ...publicValues } = input;
     let { encryptedTelegramToken, telegramBot } = previous;
     if (telegramToken !== undefined) {
@@ -280,20 +257,20 @@ export class NotificationSettings {
       encryptedTelegramToken = token ? this.box.encrypt(token, "telegram.token") : null;
     }
     const telegramEnabled = input.telegramEnabled ?? previous.telegramEnabled;
-    if (telegramEnabled && !(tenantId === PLATFORM_TENANT ? telegramBot : await this.bot())) {
+    if (telegramEnabled && !telegramBot) {
       throw telegramNotConfigured();
     }
     const encryptedPassword =
       smtpPassword === undefined
         ? previous.encryptedPassword
         : smtpPassword
-          ? this.box.encrypt(smtpPassword, secretContext("smtp.password", tenantId))
+          ? this.box.encrypt(smtpPassword, "smtp.password")
           : null;
     const encryptedWebhook =
       discordWebhook === undefined
         ? previous.encryptedWebhook
         : discordWebhook
-          ? this.box.encrypt(discordUrl(discordWebhook), secretContext("discord.webhook", tenantId))
+          ? this.box.encrypt(discordUrl(discordWebhook), "discord.webhook")
           : null;
     if (input.discordEnabled && !encryptedWebhook) {
       throw new BadRequestException({
@@ -302,7 +279,7 @@ export class NotificationSettings {
       });
     }
     const now = new Date().toISOString();
-    await this.write(tenantId, {
+    await this.write({
       ...publicValues,
       encryptedPassword,
       encryptedWebhook,
@@ -314,22 +291,22 @@ export class NotificationSettings {
       telegramChatId: previous.telegramChatId,
       telegramChatTitle: previous.telegramChatTitle,
       telegramSince: telegramEnabled && !previous.telegramEnabled ? now : previous.telegramSince,
-      encryptedTelegramToken: tenantId === PLATFORM_TENANT ? encryptedTelegramToken : null,
-      telegramBot: tenantId === PLATFORM_TENANT ? telegramBot : null,
+      encryptedTelegramToken,
+      telegramBot,
     });
-    return this.publicSettings(tenantId);
+    return this.publicSettings();
   }
   /**
-   * A one-time code to post as "/link CODE" in the group or channel to link, where the platform's
-   * bot must already be an administrator. A new code replaces the environment's previous one.
+   * A one-time code to post as "/link CODE" in the group or channel to link, where the bot must
+   * already be an administrator. A new code replaces the previous one.
    */
-  async startTelegramLink(tenantId = PLATFORM_TENANT) {
-    const bot = await this.bot();
+  async startTelegramLink() {
+    const bot = (await this.stored()).telegramBot;
     if (!bot) {
       throw telegramNotConfigured();
     }
     const redis = this.infrastructure.redis;
-    const previous = await redis.get(codeKey(tenantId));
+    const previous = await redis.get(CODE_KEY);
     if (previous) {
       await redis.del(telegramLinkKey(previous));
     }
@@ -337,30 +314,26 @@ export class NotificationSettings {
       { length: 8 },
       () => LINK_ALPHABET[randomInt(LINK_ALPHABET.length)],
     ).join("");
-    await redis.set(telegramLinkKey(code), tenantId, "EX", TELEGRAM_LINK_SECONDS);
-    await redis.set(codeKey(tenantId), code, "EX", TELEGRAM_LINK_SECONDS);
-    await redis.zadd(TELEGRAM_PENDING, Date.now() + TELEGRAM_LINK_SECONDS * 1000, tenantId);
+    await redis.set(telegramLinkKey(code), PLATFORM_TENANT, "EX", TELEGRAM_LINK_SECONDS);
+    await redis.set(CODE_KEY, code, "EX", TELEGRAM_LINK_SECONDS);
+    await redis.zadd(TELEGRAM_PENDING, Date.now() + TELEGRAM_LINK_SECONDS * 1000, PLATFORM_TENANT);
     return { code, bot, expiresInSeconds: TELEGRAM_LINK_SECONDS };
   }
-  /** Records the chat where an environment's code was posted. */
-  async linkTelegram(tenantId: string, chat: { id: string; title: string }) {
-    const previous = await this.stored(tenantId);
-    await this.write(tenantId, {
-      ...previous,
-      telegramChatId: chat.id,
-      telegramChatTitle: chat.title,
-    });
-    await this.infrastructure.redis.del(codeKey(tenantId));
-    await this.infrastructure.redis.zrem(TELEGRAM_PENDING, tenantId);
+  /** Records the chat where the code was posted. */
+  async linkTelegram(chat: { id: string; title: string }) {
+    const previous = await this.stored();
+    await this.write({ ...previous, telegramChatId: chat.id, telegramChatTitle: chat.title });
+    await this.infrastructure.redis.del(CODE_KEY);
+    await this.infrastructure.redis.zrem(TELEGRAM_PENDING, PLATFORM_TENANT);
   }
-  async unlinkTelegram(tenantId = PLATFORM_TENANT) {
-    const previous = await this.stored(tenantId);
-    await this.write(tenantId, { ...previous, telegramChatId: null, telegramChatTitle: null });
-    return this.publicSettings(tenantId);
+  async unlinkTelegram() {
+    const previous = await this.stored();
+    await this.write({ ...previous, telegramChatId: null, telegramChatTitle: null });
+    return this.publicSettings();
   }
-  deliveries(tenantId = PLATFORM_TENANT) {
+  /** The latest attempts, every environment's people included. */
+  deliveries() {
     return this.infrastructure.db.notificationDelivery.findMany({
-      where: { tenantId },
       orderBy: { createdAt: "desc" },
       take: 100,
     });
@@ -384,27 +357,5 @@ export class NotificationSettingsController {
   }
   @Delete("telegram/link") unlinkTelegram() {
     return this.settings.unlinkTelegram();
-  }
-}
-
-/** A reseller's own notification settings, used for its administrator and clients only. */
-@ResellerAdmin()
-@Controller("reseller/notifications")
-export class ResellerNotificationSettingsController {
-  constructor(private readonly settings: NotificationSettings) {}
-  @Get() get(@Req() req: AuthRequest) {
-    return this.settings.publicSettings(req.viewer!.tenantId);
-  }
-  @Put() save(@Body() input: NotificationInput, @Req() req: AuthRequest) {
-    return this.settings.save(input, req.viewer!.tenantId);
-  }
-  @Get("deliveries") deliveries(@Req() req: AuthRequest) {
-    return this.settings.deliveries(req.viewer!.tenantId);
-  }
-  @Post("telegram/link") startTelegramLink(@Req() req: AuthRequest) {
-    return this.settings.startTelegramLink(req.viewer!.tenantId);
-  }
-  @Delete("telegram/link") unlinkTelegram(@Req() req: AuthRequest) {
-    return this.settings.unlinkTelegram(req.viewer!.tenantId);
   }
 }

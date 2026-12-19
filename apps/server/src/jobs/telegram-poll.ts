@@ -1,4 +1,5 @@
 import { Infrastructure } from "../infrastructure";
+import { PLATFORM_TENANT } from "../tenants";
 import { NotificationSettings, TELEGRAM_PENDING, telegramLinkKey } from "../settings/notifications";
 import { TelegramClient, telegramClient, TelegramUpdate } from "../notifications/telegram";
 
@@ -13,8 +14,8 @@ const PAGE = 100;
 const PAGES = 10;
 
 /**
- * Reads what reached the platform's bot and links the chats where an environment's code was
- * posted. The bot is read only while some environment has an unused code, which lasts at most
+ * Reads what reached the platform's bot and links the chat where the code was posted. The bot is
+ * read only while there is an unused code, which lasts at most
  * TELEGRAM_LINK_SECONDS; the rest of the time a run is one Redis lookup. Telegram keeps updates
  * until they are confirmed with the next offset, so a failed run picks them up again; a lock keeps
  * two workers from reading the same updates.
@@ -59,12 +60,13 @@ export async function pollTelegram(
     async function link(update: TelegramUpdate) {
       const post = update.message ?? update.channel_post;
       const code = LINK.exec(post?.text?.trim() ?? "")?.[1]?.toUpperCase();
-      const tenantId = code ? await redis.get(telegramLinkKey(code)) : null;
-      if (!post || !code || !tenantId) {
+      // Codes from before notifications were the platform's alone named a reseller: never valid.
+      const owner = code ? await redis.get(telegramLinkKey(code)) : null;
+      if (!post || !code || owner !== PLATFORM_TENANT) {
         return false;
       }
       const chat = post.chat;
-      await settings.linkTelegram(tenantId, {
+      await settings.linkTelegram({
         id: String(chat.id),
         title: chat.title ?? (chat.username ? `@${chat.username}` : String(chat.id)),
       });

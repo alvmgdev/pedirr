@@ -82,14 +82,16 @@ function memoryRedis() {
 
 test("posted link codes link their chat, in groups and channels", async () => {
   const redis = memoryRedis();
-  redis.data.set("pedirr:telegram:link:ABCD2345", "tenant-a");
+  redis.data.set("pedirr:telegram:link:ABCD2345", "platform");
   redis.data.set("pedirr:telegram:link:WXYZ6789", "platform");
-  redis.pending.set("tenant-a", Date.now() + 60000);
+  // A code an earlier version gave a reseller links nothing.
+  redis.data.set("pedirr:telegram:link:OLDC2345", "tenant-a");
+  redis.pending.set("platform", Date.now() + 60000);
   const linked = [];
   const sent = [];
   const settings = {
     configuration: async () => ({ telegramToken: token }),
-    linkTelegram: async (tenantId, chat) => linked.push([tenantId, chat]),
+    linkTelegram: async (chat) => linked.push(chat),
   };
   const offsets = [];
   const client = () => ({
@@ -106,22 +108,23 @@ test("posted link codes link their chat, in groups and channels", async () => {
           channel_post: { text: "/link WXYZ6789", chat: { id: -200, username: "news" } },
         },
         { update_id: 13, message: { text: "/link NOTACODE", chat: { id: 5, title: "Other" } } },
+        { update_id: 14, message: { text: "/link OLDC2345", chat: { id: 6, title: "Old" } } },
       ];
     },
     sendMessage: async (chatId) => sent.push(chatId),
   });
   const result = await pollTelegram({ redis }, settings, client);
-  assert.deepEqual(result, { updates: 4, linked: 2 });
+  assert.deepEqual(result, { updates: 5, linked: 2 });
   assert.deepEqual(linked, [
-    ["tenant-a", { id: "-100", title: "Fight Club" }],
-    ["platform", { id: "-200", title: "@news" }],
+    { id: "-100", title: "Fight Club" },
+    { id: "-200", title: "@news" },
   ]);
   assert.deepEqual(sent, ["-100", "-200"]);
   // Codes are single use, and the next run starts after the last update read.
   assert.equal(redis.data.has("pedirr:telegram:link:ABCD2345"), false);
-  assert.equal(redis.data.get("pedirr:telegram:offset"), "14");
+  assert.equal(redis.data.get("pedirr:telegram:offset"), "15");
   await pollTelegram({ redis }, settings, client);
-  assert.deepEqual(offsets, [undefined, 14]);
+  assert.deepEqual(offsets, [undefined, 15]);
   assert.equal(linked.length, 2);
 });
 
@@ -138,7 +141,7 @@ test("pages of updates are handled before they are confirmed", async () => {
   const linked = [];
   const settings = {
     configuration: async () => ({ telegramToken: token }),
-    linkTelegram: async (tenantId) => linked.push(tenantId),
+    linkTelegram: async () => linked.push("platform"),
   };
   // A day of group chatter waits in front of the code: one run reads through it.
   const client = () => ({

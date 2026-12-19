@@ -1,6 +1,8 @@
 const assert = require("node:assert/strict");
 const { randomUUID, randomBytes } = require("node:crypto");
 const { execFileSync } = require("node:child_process");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
 const { PrismaClient } = require("@prisma/client");
 const Redis = require("ioredis");
 const { Notifications } = require("../../dist/notifications/service");
@@ -23,32 +25,32 @@ async function main() {
     const a = await db.tenant.create({ data: { code: "k7x2p", name: "Fight Club TV" } });
     const b = await db.tenant.create({ data: { code: "other", name: "Other Sports" } });
     const settings = new NotificationSettings({ db, redis });
-    const channels = (host, webhook) => ({
+    const platformChannels = {
       emailEnabled: true,
-      smtpHost: host,
+      smtpHost: "smtp.platform.invalid",
       smtpPort: 587,
       smtpSecurity: "starttls",
       smtpUser: "",
-      emailFrom: `noreply@${host}`,
+      emailFrom: "noreply@smtp.platform.invalid",
       discordEnabled: true,
-      discordWebhook: webhook,
+      discordWebhook: "https://discord.com/api/webhooks/1/platform",
       discordLocale: "en",
+    };
+    // A reseller's settings saved by an earlier version are dropped by the migration.
+    await db.setting.create({
+      data: { key: `notifications:${a.id}`, value: { emailEnabled: true, smtpHost: "old" } },
     });
-    await settings.save(
-      channels("smtp.platform.invalid", "https://discord.com/api/webhooks/1/platform"),
+    await db.$executeRawUnsafe(
+      readFileSync(
+        join(
+          __dirname,
+          "../../../../prisma/migrations/202612190001_platform_notifications/migration.sql",
+        ),
+        "utf8",
+      ),
     );
-    await settings.save(
-      channels("smtp.fightclub.invalid", "https://discord.com/api/webhooks/2/fightclub"),
-      a.id,
-    );
-    // Each environment's settings and secrets are its own; the other reseller has none.
-    assert.equal((await settings.publicSettings(a.id)).smtpHost, "smtp.fightclub.invalid");
-    assert.equal((await settings.publicSettings()).smtpHost, "smtp.platform.invalid");
-    assert.equal((await settings.configuration(b.id)).emailEnabled, false);
-    assert.equal(
-      (await settings.configuration(a.id)).discordWebhook,
-      "https://discord.com/api/webhooks/2/fightclub",
-    );
+    assert.equal(await db.setting.count({ where: { key: { startsWith: "notifications:" } } }), 0);
+    await settings.save(platformChannels);
 
     const user = (email, role, tenantId) =>
       db.user.create({ data: { email, passwordHash: "unused", role, tenantId, locale: "en" } });
@@ -109,34 +111,28 @@ async function main() {
     const origin = process.env.APP_ORIGIN;
     const requestPath = `/requests/${request.id}`;
 
-    // Each person hears through their own environment's settings, with their own address;
-    // a reseller without settings sends nothing; each channel links to its environment.
+    // Everyone hears through the platform's settings, each with their own environment's address;
+    // one channel message for every environment.
     assert.deepEqual(await run("request.status", { requestId: request.id, status: "AVAILABLE" }), [
-      `discord fightclub channel ${origin}/k7x2p${requestPath}`,
       `discord platform channel ${origin}${requestPath}`,
-      `email smtp.fightclub.invalid ana@example.invalid ${origin}/k7x2p${requestPath}`,
-      `email smtp.fightclub.invalid shared@example.invalid ${origin}/k7x2p${requestPath}`,
+      `email smtp.platform.invalid ana@example.invalid ${origin}/k7x2p${requestPath}`,
+      `email smtp.platform.invalid bea@example.invalid ${origin}/other${requestPath}`,
       `email smtp.platform.invalid fan@example.invalid ${origin}${requestPath}`,
+      `email smtp.platform.invalid shared@example.invalid ${origin}/k7x2p${requestPath}`,
       `email smtp.platform.invalid shared@example.invalid ${origin}${requestPath}`,
     ]);
-    // Platform administrators hear about new requests through the platform.
-    const created = await run("request.created", {
-      requestId: request.id,
-      status: "PENDING",
-      userIds: [ana.id],
-    });
-    assert.ok(
-      created.includes(`email smtp.platform.invalid admin@example.invalid ${origin}${requestPath}`),
+    // Platform administrators hear about new requests.
+    assert.deepEqual(
+      await run("request.created", { requestId: request.id, status: "PENDING", userIds: [ana.id] }),
+      [
+        `discord platform channel ${origin}${requestPath}`,
+        `email smtp.platform.invalid admin@example.invalid ${origin}${requestPath}`,
+        `email smtp.platform.invalid ana@example.invalid ${origin}/k7x2p${requestPath}`,
+      ],
     );
-    assert.ok(
-      created.includes(
-        `email smtp.fightclub.invalid ana@example.invalid ${origin}/k7x2p${requestPath}`,
-      ),
-    );
-    assert.ok(!created.some((line) => line.includes("bea@") || line.includes("fan@")));
 
-    // A client's new issue reaches the platform administrators and both channels; the answer
-    // reaches the client through the reseller.
+    // A client's new issue reaches the platform administrators and the channel; the answer
+    // reaches the client at the reseller's address.
     const issue = await db.issue.create({
       data: {
         requestId: request.id,
@@ -147,7 +143,6 @@ async function main() {
     });
     const issuePath = `/issues/${issue.id}`;
     assert.deepEqual(await run("issue.created", { issueId: issue.id }), [
-      `discord fightclub channel ${origin}/k7x2p${issuePath}`,
       `discord platform channel ${origin}${issuePath}`,
       `email smtp.platform.invalid admin@example.invalid ${origin}${issuePath}`,
     ]);
@@ -158,10 +153,10 @@ async function main() {
         audience: "reporter",
         actorId: admin.id,
       }),
-      [`email smtp.fightclub.invalid ana@example.invalid ${origin}/k7x2p${issuePath}`],
+      [`email smtp.platform.invalid ana@example.invalid ${origin}/k7x2p${issuePath}`],
     );
 
-    // Telegram: one bot for the whole platform, set by the platform, checked with Telegram.
+    // Telegram: the platform's bot, checked with Telegram.
     const botToken = "424242424:" + "B".repeat(35);
     settings.telegram = (token) => ({
       getMe: async () => {
@@ -173,61 +168,36 @@ async function main() {
         return { username: "PedirrTestBot" };
       },
     });
-    const withTelegram = (base, extra) => ({ ...base, ...extra });
-    const fightClubChannels = channels(
-      "smtp.fightclub.invalid",
-      "https://discord.com/api/webhooks/2/fightclub",
-    );
-    const platformChannels = channels(
-      "smtp.platform.invalid",
-      "https://discord.com/api/webhooks/1/platform",
-    );
+    const withTelegram = (extra) => ({ ...platformChannels, ...extra });
     const refused = (expected) => (error) => error.getResponse().code === expected;
-    // Before the platform has a bot, resellers can neither enable nor link Telegram.
     await assert.rejects(
-      settings.save(withTelegram(fightClubChannels, { telegramEnabled: true }), a.id),
+      settings.save(withTelegram({ telegramEnabled: true })),
       refused("TELEGRAM_NOT_CONFIGURED"),
     );
-    await assert.rejects(settings.startTelegramLink(a.id), refused("TELEGRAM_NOT_CONFIGURED"));
+    await assert.rejects(settings.startTelegramLink(), refused("TELEGRAM_NOT_CONFIGURED"));
     await assert.rejects(
-      settings.save(withTelegram(fightClubChannels, { telegramToken: botToken }), a.id),
-      refused("TELEGRAM_TOKEN_PLATFORM_ONLY"),
-    );
-    await assert.rejects(
-      settings.save(withTelegram(platformChannels, { telegramToken: "not-a-token" })),
+      settings.save(withTelegram({ telegramToken: "not-a-token" })),
       refused("TELEGRAM_TOKEN_INVALID"),
     );
     await assert.rejects(
-      settings.save(withTelegram(platformChannels, { telegramToken: "1234567:" + "C".repeat(35) })),
+      settings.save(withTelegram({ telegramToken: "1234567:" + "C".repeat(35) })),
       refused("TELEGRAM_TOKEN_INVALID"),
     );
-    const platformTelegram = await settings.save(
-      withTelegram(platformChannels, { telegramToken: botToken }),
-    );
+    const platformTelegram = await settings.save(withTelegram({ telegramToken: botToken }));
     assert.deepEqual(
       [platformTelegram.hasTelegramToken, platformTelegram.telegramBot],
       [true, "PedirrTestBot"],
     );
-    assert.equal((await settings.publicSettings(a.id)).telegramBot, "PedirrTestBot");
-    assert.equal((await settings.publicSettings(a.id)).hasTelegramToken, false);
-    // Each environment links its own group or channel by posting its code there.
-    const platformCode = (await settings.startTelegramLink()).code;
-    const resellerLink = await settings.startTelegramLink(a.id);
-    assert.equal(resellerLink.bot, "PedirrTestBot");
+    // The chat is linked by posting the code there. A code an earlier version gave a reseller,
+    // still unexpired, links nothing.
+    await redis.set("pedirr:telegram:link:OLDCODE1", a.id, "EX", 60);
+    const link = await settings.startTelegramLink();
+    assert.equal(link.bot, "PedirrTestBot");
     const updates = [
-      {
-        update_id: 1,
-        channel_post: {
-          text: `/link ${platformCode}`,
-          chat: { id: -1001, title: "Platform News" },
-        },
-      },
+      { update_id: 1, message: { text: "/link OLDCODE1", chat: { id: -2002, title: "Old" } } },
       {
         update_id: 2,
-        message: {
-          text: `/link ${resellerLink.code}`,
-          chat: { id: -2002, title: "Fight Club Alerts" },
-        },
+        channel_post: { text: `/link ${link.code}`, chat: { id: -1001, title: "Platform News" } },
       },
     ];
     const posted = [];
@@ -235,59 +205,39 @@ async function main() {
       getUpdates: async () => updates,
       sendMessage: async (chatId) => posted.push(chatId),
     }));
-    assert.deepEqual(posted, ["-1001", "-2002"]);
-    // With both linked nothing is pending, so the bot is no longer read.
+    assert.deepEqual(posted, ["-1001"]);
+    assert.deepEqual((await settings.publicSettings()).telegramChat, { title: "Platform News" });
+    // Once linked nothing is pending, so the bot is no longer read.
     assert.equal(await redis.zcard("pedirr:telegram:pending"), 0);
     assert.deepEqual(
       await pollTelegram({ db, redis }, settings, () => assert.fail("Telegram must not be read")),
       { skipped: "nothing_to_link" },
     );
-    assert.deepEqual((await settings.publicSettings(a.id)).telegramChat, {
-      title: "Fight Club Alerts",
-    });
-    assert.deepEqual((await settings.publicSettings()).telegramChat, { title: "Platform News" });
-    assert.equal((await settings.publicSettings(b.id)).telegramChat, null);
-    await settings.save(withTelegram(platformChannels, { telegramEnabled: true }));
-    await settings.save(
-      withTelegram(fightClubChannels, { telegramEnabled: true, telegramLocale: "es" }),
-      a.id,
-    );
-    // Each chat hears what its Discord channel would, through the platform's bot.
+    await settings.save(withTelegram({ telegramEnabled: true }));
+    // The chat hears about every environment's requests, as Discord does.
     const telegramLines = (
       await run("request.status", { requestId: request.id, status: "AVAILABLE" })
     ).filter((line) => line.startsWith("telegram"));
-    assert.deepEqual(telegramLines, [
-      `telegram 424242424 -1001 ${origin}${requestPath}`,
-      `telegram 424242424 -2002 ${origin}/k7x2p${requestPath}`,
-    ]);
-    // Unlinking stops them.
+    assert.deepEqual(telegramLines, [`telegram 424242424 -1001 ${origin}${requestPath}`]);
+    // Unlinking stops it.
     await settings.unlinkTelegram();
-    const afterUnlink = (
-      await run("request.status", { requestId: request.id, status: "APPROVED" })
-    ).filter((line) => line.startsWith("telegram"));
-    assert.deepEqual(afterUnlink, [`telegram 424242424 -2002 ${origin}/k7x2p${requestPath}`]);
-    // Without the platform's bot nobody posts, though the reseller's chat stays linked.
+    assert.deepEqual(
+      (await run("request.status", { requestId: request.id, status: "APPROVED" })).filter((line) =>
+        line.startsWith("telegram"),
+      ),
+      [],
+    );
+    // Without the bot Telegram cannot stay enabled.
     await assert.rejects(
-      settings.save(withTelegram(platformChannels, { telegramToken: "" })),
+      settings.save(withTelegram({ telegramToken: "" })),
       refused("TELEGRAM_NOT_CONFIGURED"),
     );
-    await settings.save(
-      withTelegram(platformChannels, { telegramEnabled: false, telegramToken: "" }),
-    );
-    assert.equal((await settings.publicSettings(a.id)).telegramBot, null);
-    const withoutBot = (
-      await run("request.status", { requestId: request.id, status: "AVAILABLE" })
-    ).filter((line) => line.startsWith("telegram"));
-    assert.deepEqual(withoutBot, []);
 
-    // Each environment's delivery log holds only what its settings sent.
-    const logged = async (tenantId) =>
-      new Set((await settings.deliveries(tenantId)).map((item) => item.tenantId));
-    assert.deepEqual([...(await logged(a.id))], [a.id]);
-    assert.deepEqual([...(await logged())], ["platform"]);
-    assert.equal((await settings.deliveries(b.id)).length, 0);
+    // The delivery log holds every environment's deliveries.
+    const logged = new Set((await settings.deliveries()).map((item) => item.tenantId));
+    assert.deepEqual([...logged].sort(), [a.id, b.id, "platform"].sort());
     console.log(
-      "Tenant notifications integration passed: settings and secrets per environment, recipients routed through their environment's settings with its address, the same email at two environments, platform administrators and channels, silent resellers without settings, Telegram with one platform bot (token checks, linking by code in groups and channels, routing and unlinking), and per-environment delivery logs.",
+      "Tenant notifications integration passed: reseller settings dropped, every environment's people mailed through the platform with their own address, the same email at two environments, platform administrators, one Discord and Telegram channel for everyone, Telegram token checks, linking by code (old reseller codes refused) and unlinking, and one delivery log.",
     );
   } finally {
     await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
