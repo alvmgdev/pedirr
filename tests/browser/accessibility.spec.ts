@@ -20,6 +20,22 @@ const notices = Object.fromEntries(
     return [kind, { discord: on, telegram: on }];
   }),
 );
+/** Each kind's message, its default and its placeholders, as the server sends them. */
+const defaultMessages = Object.fromEntries(
+  Object.keys(notices).map((kind) => [kind, `${kind}: {title}\n{link}`]),
+);
+const messageSettings = {
+  messages: defaultMessages,
+  defaultMessages,
+  placeholders: Object.fromEntries(
+    Object.keys(notices).map((kind) => [
+      kind,
+      kind.startsWith("issue.")
+        ? ["title", "status", "user", "environment", "link", "category", "comment"]
+        : ["title", "status", "user", "environment", "link"],
+    ]),
+  ),
+};
 
 const plan = {
   id: "33333333-3333-4333-8333-333333333333",
@@ -216,6 +232,7 @@ for (const [locale, theme] of [
           hasSmtpPassword: false,
           hasDiscordWebhook: false,
           notices,
+          ...messageSettings,
         };
       } else {
         throw new Error(`Unexpected accessibility fixture route: ${path}`);

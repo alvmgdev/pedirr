@@ -730,6 +730,10 @@ type NotificationsConfig = {
   telegramLinkPending: boolean;
   /** Which kinds of notice each channel gets, in the server's order. */
   notices: Record<string, { discord: boolean; telegram: boolean }>;
+  /** The message each kind posts, its default and the placeholders it can use. */
+  messages: Record<string, string>;
+  defaultMessages: Record<string, string>;
+  placeholders: Record<string, string[]>;
 };
 /** Each kind of notice, by its name in the interface. */
 const NOTICE_LABELS = {
@@ -745,10 +749,150 @@ const NOTICE_LABELS = {
   "issue.closed": "noticeIssueClosed",
   "issue.reopened": "noticeIssueReopened",
 } as const;
+/** What each placeholder holds, and the status its example shows. */
+const PLACEHOLDER_HINTS: Record<string, string> = {
+  title: "placeholderTitle",
+  status: "placeholderStatus",
+  user: "placeholderUser",
+  environment: "placeholderEnvironment",
+  link: "placeholderLink",
+  category: "placeholderCategory",
+  comment: "placeholderComment",
+};
+const EXAMPLE_STATUS: Record<string, string> = {
+  "request.created": "PENDING",
+  "request.approved": "APPROVED",
+  "request.rejected": "REJECTED",
+  "request.downloading": "DOWNLOADING",
+  "request.available": "AVAILABLE",
+  "issue.created": "noticeIssueCreated",
+  "issue.comment": "noticeIssueComment",
+  "issue.in_progress": "noticeIssueInProgress",
+  "issue.resolved": "noticeIssueResolved",
+  "issue.closed": "noticeIssueClosed",
+  "issue.reopened": "noticeIssueReopened",
+};
 const noticeField = (kind: string, channel: "discord" | "telegram") => `notice:${kind}:${channel}`;
-/** The kinds of notice the Discord channel and the Telegram chat get, one switch each. */
+const messageField = (kind: string) => `message:${kind}`;
+/**
+ * Fills a message the way the server does: known placeholders once, unknown ones kept, and lines
+ * left empty by placeholders dropped.
+ */
+function fillMessage(template: string, values: Record<string, string>) {
+  return template
+    .split("\n")
+    .map((line) => {
+      let used = false;
+      let filled = false;
+      const text = line.replace(/\{(\w+)\}/g, (match, name: string) => {
+        if (!(name in PLACEHOLDER_HINTS)) {
+          return match;
+        }
+        used = true;
+        const value = values[name] ?? "";
+        filled ||= value !== "";
+        return value;
+      });
+      return used && !filled && !text.trim() ? null : text;
+    })
+    .filter((line) => line !== null)
+    .join("\n")
+    .trim();
+}
+/** One kind's message: the text, the placeholders it can use and a preview. */
+function MessageEditor({
+  kind,
+  label,
+  value,
+  id,
+}: {
+  kind: string;
+  label: string;
+  value: NotificationsConfig;
+  id: string;
+}) {
+  const { t } = useTranslation();
+  const [text, setText] = useState(value.messages[kind]);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const issue = kind.startsWith("issue.");
+  const example: Record<string, string> = {
+    title: issue ? "UFC 334 · Main Card" : "UFC 334",
+    status: t(EXAMPLE_STATUS[kind] ?? kind),
+    user: "fan@example.com",
+    environment: "Fight Club TV",
+    link: `${window.location.origin}/${issue ? "issues" : "requests"}/3f9c2a`,
+    category: t("QUALITY"),
+    comment: t("placeholderCommentExample"),
+  };
+  const insert = (name: string) => {
+    const field = area.current;
+    const token = `{${name}}`;
+    const at = field?.selectionStart ?? text.length;
+    const to = field?.selectionEnd ?? text.length;
+    setText(text.slice(0, at) + token + text.slice(to));
+    requestAnimationFrame(() => {
+      field?.focus();
+      field?.setSelectionRange(at + token.length, at + token.length);
+    });
+  };
+  return (
+    <div className="message-editor" id={id}>
+      {/* A label beside the field, not around it, so its name is not followed by the text. */}
+      <label htmlFor={`${id}-text`}>{t("messageFor", { kind: label })}</label>
+      <textarea
+        id={`${id}-text`}
+        ref={area}
+        name={messageField(kind)}
+        value={text}
+        rows={4}
+        maxLength={1000}
+        onChange={(event) => setText(event.target.value)}
+        aria-describedby={`${id}-hint`}
+      />
+      <p className="muted" id={`${id}-hint`}>
+        {t("messageHint")}
+      </p>
+      <div className="placeholder-list" role="group" aria-label={t("placeholders")}>
+        {value.placeholders[kind].map((name) => (
+          <button
+            key={name}
+            type="button"
+            className="placeholder-chip"
+            onClick={() => insert(name)}
+            title={t(PLACEHOLDER_HINTS[name] ?? name)}
+            aria-label={t("insertPlaceholder", {
+              name: `{${name}}`,
+              hint: t(PLACEHOLDER_HINTS[name] ?? name),
+            })}
+          >
+            {`{${name}}`}
+          </button>
+        ))}
+      </div>
+      <div className="message-preview">
+        <span>{t("messagePreview")}</span>
+        <p>{fillMessage(text, example) || t("messageEmpty")}</p>
+      </div>
+      {text.trim() !== value.defaultMessages[kind] && (
+        <button
+          type="button"
+          className="quiet"
+          onClick={() => setText(value.defaultMessages[kind])}
+        >
+          {t("restoreDefaultMessage")}
+        </button>
+      )}
+    </div>
+  );
+}
+/**
+ * The kinds of notice the Discord channel and the Telegram chat get, one switch each, and the
+ * message each kind posts.
+ */
 function NoticeChoices({ value }: { value: NotificationsConfig }) {
   const { t } = useTranslation();
+  const base = useId();
+  const [open, setOpen] = useState<string | null>(null);
   const kinds = Object.keys(value.notices);
   const groups = [
     { label: t("noticeGroupRequests"), kinds: kinds.filter((kind) => kind.startsWith("request.")) },
@@ -765,19 +909,23 @@ function NoticeChoices({ value }: { value: NotificationsConfig }) {
               <th scope="col">{t("noticeKind")}</th>
               <th scope="col">Discord</th>
               <th scope="col">Telegram</th>
+              <th scope="col">{t("noticeMessage")}</th>
             </tr>
           </thead>
           {groups.map((group) => (
             <tbody key={group.label}>
               <tr className="notice-group">
-                <th scope="rowgroup" colSpan={3}>
+                <th scope="rowgroup" colSpan={4}>
                   {group.label}
                 </th>
               </tr>
-              {group.kinds.map((kind) => {
+              {group.kinds.flatMap((kind) => {
                 const label = t(NOTICE_LABELS[kind as keyof typeof NOTICE_LABELS] ?? kind);
-                return (
-                  <tr key={kind}>
+                const id = `${base}-${kind.replace(".", "-")}`;
+                const expanded = open === kind;
+                const changed = value.messages[kind] !== value.defaultMessages[kind];
+                return [
+                  <tr key={kind} className={expanded ? "is-open" : undefined}>
                     <th scope="row">{label}</th>
                     {(["discord", "telegram"] as const).map((channel) => (
                       <td key={channel}>
@@ -792,8 +940,29 @@ function NoticeChoices({ value }: { value: NotificationsConfig }) {
                         />
                       </td>
                     ))}
-                  </tr>
-                );
+                    <td className="message-toggle">
+                      <button
+                        type="button"
+                        className="quiet"
+                        aria-expanded={expanded}
+                        aria-controls={id}
+                        aria-label={t(expanded ? "hideMessageOf" : "editMessageOf", {
+                          kind: label,
+                        })}
+                        onClick={() => setOpen(expanded ? null : kind)}
+                      >
+                        {t(expanded ? "hideMessage" : "editMessage")}
+                        {changed && <span className="message-changed">{t("messageCustom")}</span>}
+                      </button>
+                    </td>
+                  </tr>,
+                  // Every editor stays in the form while closed, so one save keeps them all.
+                  <tr key={`${kind}-message`} className="message-row" hidden={!expanded}>
+                    <td colSpan={4}>
+                      <MessageEditor kind={kind} label={label} value={value} id={id} />
+                    </td>
+                  </tr>,
+                ];
               })}
             </tbody>
           ))}
@@ -1002,6 +1171,12 @@ export function NotificationSettings() {
             delete body[noticeField(kind, "telegram")];
           }
           body.notices = notices;
+          const messages: Record<string, string> = {};
+          for (const kind of Object.keys(value.messages)) {
+            messages[kind] = String(data.get(messageField(kind)) ?? "");
+            delete body[messageField(kind)];
+          }
+          body.messages = messages;
           save.mutate(body, {
             onSuccess: () => {
               for (const name of ["smtpPassword", "discordWebhook", "telegramToken"]) {
