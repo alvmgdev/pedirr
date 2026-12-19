@@ -110,6 +110,14 @@ test("users see what is left of their weekly limit", async ({ page }) => {
   await expect(page.getByText(/last 7 days, not since Monday/)).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByText(/last 7 days, not since Monday/)).toBeHidden();
+  // Hovering opens it; a click then keeps it open, and a second click closes it.
+  await info.hover();
+  await expect(page.getByText(/last 7 days, not since Monday/)).toBeVisible();
+  await info.click();
+  await page.mouse.move(0, 0);
+  await expect(page.getByText(/last 7 days, not since Monday/)).toBeVisible();
+  await info.click();
+  await expect(page.getByText(/last 7 days, not since Monday/)).toBeHidden();
 
   await page.goto("/account");
   await expect(page.getByRole("heading", { name: "Your limits" })).toBeVisible();
