@@ -9,6 +9,7 @@ All notable changes are recorded here. Versions follow [Semantic Versioning](htt
 - Write the message each kind of notice posts to Discord and Telegram. Every kind has a default in English that can be changed from its row, with placeholders inserted by a click (`{title}`, `{status}`, `{user}`, `{environment}`, `{link}`, and `{category}` and `{comment}` for issues) and a preview with example data. Messages are plain text with their line breaks; a line left empty by its placeholders is dropped. Changed messages are marked and can go back to the default. Email keeps its own wording.
 - Link the Telegram group or channel by entering its ID (such as `-1001234567890`) or a public channel's @username, as an alternative to posting a code; Pedirr checks with Telegram that the bot is there.
 - "Send a test message" for Discord and Telegram posts a message with the saved settings, even while the channel is off, and says whether it worked. Telegram and Discord errors now explain what to fix.
+- The weekly limit's "i" stays open when it is clicked after hovering it, instead of closing at once.
 - Dependencies patched for new advisories in cross-spawn, minimatch, semver and vite (vite 8.4).
 
 ## 2.4.0 - 2026-11-28
