@@ -728,7 +728,80 @@ type NotificationsConfig = {
   hasTelegramToken: boolean;
   telegramChat: { title: string } | null;
   telegramLinkPending: boolean;
+  /** Which kinds of notice each channel gets, in the server's order. */
+  notices: Record<string, { discord: boolean; telegram: boolean }>;
 };
+/** Each kind of notice, by its name in the interface. */
+const NOTICE_LABELS = {
+  "request.created": "noticeRequestCreated",
+  "request.approved": "noticeRequestApproved",
+  "request.rejected": "noticeRequestRejected",
+  "request.downloading": "noticeRequestDownloading",
+  "request.available": "noticeRequestAvailable",
+  "issue.created": "noticeIssueCreated",
+  "issue.comment": "noticeIssueComment",
+  "issue.in_progress": "noticeIssueInProgress",
+  "issue.resolved": "noticeIssueResolved",
+  "issue.closed": "noticeIssueClosed",
+  "issue.reopened": "noticeIssueReopened",
+} as const;
+const noticeField = (kind: string, channel: "discord" | "telegram") => `notice:${kind}:${channel}`;
+/** The kinds of notice the Discord channel and the Telegram chat get, one switch each. */
+function NoticeChoices({ value }: { value: NotificationsConfig }) {
+  const { t } = useTranslation();
+  const kinds = Object.keys(value.notices);
+  const groups = [
+    { label: t("noticeGroupRequests"), kinds: kinds.filter((kind) => kind.startsWith("request.")) },
+    { label: t("noticeGroupIssues"), kinds: kinds.filter((kind) => kind.startsWith("issue.")) },
+  ];
+  return (
+    <section className="notice-choices" aria-labelledby="notice-choices-title">
+      <h2 id="notice-choices-title">{t("noticesTitle")}</h2>
+      <p className="muted">{t("noticesHint")}</p>
+      <div className="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">{t("noticeKind")}</th>
+              <th scope="col">Discord</th>
+              <th scope="col">Telegram</th>
+            </tr>
+          </thead>
+          {groups.map((group) => (
+            <tbody key={group.label}>
+              <tr className="notice-group">
+                <th scope="rowgroup" colSpan={3}>
+                  {group.label}
+                </th>
+              </tr>
+              {group.kinds.map((kind) => {
+                const label = t(NOTICE_LABELS[kind as keyof typeof NOTICE_LABELS] ?? kind);
+                return (
+                  <tr key={kind}>
+                    <th scope="row">{label}</th>
+                    {(["discord", "telegram"] as const).map((channel) => (
+                      <td key={channel}>
+                        <input
+                          type="checkbox"
+                          name={noticeField(kind, channel)}
+                          defaultChecked={value.notices[kind][channel]}
+                          aria-label={t("noticeOn", {
+                            kind: label,
+                            channel: channel === "discord" ? "Discord" : "Telegram",
+                          })}
+                        />
+                      </td>
+                    ))}
+                  </tr>
+                );
+              })}
+            </tbody>
+          ))}
+        </table>
+      </div>
+    </section>
+  );
+}
 /** The platform's notification settings: the only ones, for every environment. */
 const NOTIFICATIONS = "/admin/settings/notifications";
 /** Telegram: the platform's bot posts to one group or channel, linked by posting a code there. */
@@ -919,6 +992,16 @@ export function NotificationSettings() {
           if (!body.telegramToken) {
             delete body.telegramToken;
           }
+          const notices: NotificationsConfig["notices"] = {};
+          for (const kind of Object.keys(value.notices)) {
+            notices[kind] = {
+              discord: data.has(noticeField(kind, "discord")),
+              telegram: data.has(noticeField(kind, "telegram")),
+            };
+            delete body[noticeField(kind, "discord")];
+            delete body[noticeField(kind, "telegram")];
+          }
+          body.notices = notices;
           save.mutate(body, {
             onSuccess: () => {
               for (const name of ["smtpPassword", "discordWebhook", "telegramToken"]) {
@@ -985,6 +1068,7 @@ export function NotificationSettings() {
           </div>
         </section>
         <TelegramSettings value={value} hidden={channel !== "telegram"} />
+        <NoticeChoices value={value} />
         <div className="form-actions">
           <Feedback pending={save.isPending} error={save.error} saved={save.isSuccess} />
           <p className="muted">{t("credentialsHint")}</p>

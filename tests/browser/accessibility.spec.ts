@@ -1,6 +1,26 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
+/** What the channels get by default: requests and new issues. */
+const notices = Object.fromEntries(
+  [
+    "request.created",
+    "request.approved",
+    "request.rejected",
+    "request.downloading",
+    "request.available",
+    "issue.created",
+    "issue.comment",
+    "issue.in_progress",
+    "issue.resolved",
+    "issue.closed",
+    "issue.reopened",
+  ].map((kind) => {
+    const on = kind.startsWith("request.") || kind === "issue.created";
+    return [kind, { discord: on, telegram: on }];
+  }),
+);
+
 const plan = {
   id: "33333333-3333-4333-8333-333333333333",
   name: "Fights",
@@ -195,6 +215,7 @@ for (const [locale, theme] of [
           discordLocale: locale,
           hasSmtpPassword: false,
           hasDiscordWebhook: false,
+          notices,
         };
       } else {
         throw new Error(`Unexpected accessibility fixture route: ${path}`);

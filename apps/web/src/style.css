@@ -2152,6 +2152,57 @@ th {
 .channel-help {
   margin: 16px 0 22px;
 }
+/* Which notices Discord and Telegram get: a switch per kind and channel. */
+.notice-choices {
+  display: grid;
+  gap: 8px;
+}
+.notice-choices h2 {
+  font-size: 18px;
+}
+.notice-choices p {
+  margin: 0 0 8px;
+}
+.notice-choices td,
+.notice-choices thead th:not(:first-child) {
+  width: 104px;
+  text-align: center;
+}
+.notice-choices tbody th[scope="row"] {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 400;
+}
+.notice-choices .notice-group th {
+  padding-top: 18px;
+  color: var(--subtle);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.notice-choices th,
+.notice-choices td {
+  padding-block: 10px;
+}
+/* Every row keeps its rule, so the groups read as one list; only the last one has none. */
+.notice-choices tbody tr:last-child td,
+.notice-choices tbody tr:last-child th {
+  border-bottom: 1px solid var(--hairline);
+}
+.notice-choices tbody:last-child tr:last-child td,
+.notice-choices tbody:last-child tr:last-child th {
+  border-bottom: 0;
+}
+.notice-choices input[type="checkbox"] {
+  display: block;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0 auto;
+  padding: 0;
+  accent-color: var(--accent);
+}
 .channel-form,
 .channel-panel {
   display: grid;
