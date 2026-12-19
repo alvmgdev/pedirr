@@ -2152,6 +2152,33 @@ th {
 .channel-help {
   margin: 16px 0 22px;
 }
+.test-message {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.test-message p {
+  margin: 0;
+  font-size: 14px;
+}
+.chat-id {
+  display: grid;
+  gap: 6px;
+  margin-top: 16px;
+}
+.chat-id-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chat-id-row input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.chat-id > p {
+  margin: 0;
+  font-size: 13px;
+}
 /* Which notices Discord and Telegram get: a switch per kind and channel. */
 .notice-choices {
   display: grid;
