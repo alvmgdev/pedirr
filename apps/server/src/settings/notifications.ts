@@ -16,6 +16,7 @@ import {
   IsEmail,
   IsIn,
   IsInt,
+  IsObject,
   IsString,
   Max,
   MaxLength,
@@ -27,6 +28,7 @@ import { Infrastructure } from "../infrastructure";
 import { PLATFORM_TENANT } from "../tenants";
 import { SecretBox } from "./secrets";
 import { TELEGRAM_TOKEN, telegramClient } from "../notifications/telegram";
+import { NOTICE_TYPES, NoticeType, Notices, withDefaults } from "../notifications/notices";
 
 /**
  * Notifications are the platform's alone: its SMTP mails everyone, resellers' clients included,
@@ -76,6 +78,14 @@ export class NotificationInput {
   @IsString()
   @MaxLength(256)
   telegramToken?: string;
+  @ApiProperty({
+    required: false,
+    description:
+      "Which kinds of notice the Discord channel and the Telegram chat get, as { [kind]: { discord, telegram } }. Kinds left out keep their current choice.",
+  })
+  @ValidateIf((_, v) => v !== undefined)
+  @IsObject()
+  notices?: Partial<Record<NoticeType, { discord?: boolean; telegram?: boolean }>>;
 }
 type Telegram = {
   telegramEnabled: boolean;
@@ -86,7 +96,12 @@ type Telegram = {
 };
 export type NotificationConfig = Omit<
   NotificationInput,
-  "smtpPassword" | "discordWebhook" | "telegramEnabled" | "telegramLocale" | "telegramToken"
+  | "smtpPassword"
+  | "discordWebhook"
+  | "telegramEnabled"
+  | "telegramLocale"
+  | "telegramToken"
+  | "notices"
 > &
   Telegram & {
     smtpPassword: string;
@@ -94,6 +109,7 @@ export type NotificationConfig = Omit<
     telegramToken: string;
     emailSince: string;
     discordSince: string;
+    notices: Notices;
   };
 type Stored = Omit<NotificationConfig, "smtpPassword" | "discordWebhook" | "telegramToken"> & {
   encryptedPassword: string | null;
@@ -138,6 +154,30 @@ export function discordUrl(value: string): string {
     });
   }
 }
+/** The saved choices with the given ones over them; anything else is refused. */
+function noticesFrom(input: NotificationInput["notices"], previous: Notices): Notices {
+  const invalid = () =>
+    new BadRequestException({
+      code: "INVALID_NOTICES",
+      message: "Choose notices by kind, with true or false for discord and telegram",
+    });
+  const next = withDefaults(previous);
+  for (const [type, channels] of Object.entries(input ?? {})) {
+    if (!(NOTICE_TYPES as readonly string[]).includes(type)) {
+      throw invalid();
+    }
+    if (typeof channels !== "object" || channels === null || Array.isArray(channels)) {
+      throw invalid();
+    }
+    for (const [channel, on] of Object.entries(channels)) {
+      if (!["discord", "telegram"].includes(channel) || typeof on !== "boolean") {
+        throw invalid();
+      }
+      next[type as NoticeType][channel as "discord" | "telegram"] = on;
+    }
+  }
+  return next;
+}
 @Injectable()
 export class NotificationSettings {
   private readonly box = new SecretBox();
@@ -146,6 +186,7 @@ export class NotificationSettings {
   constructor(private readonly infrastructure: Infrastructure) {}
   private async stored(): Promise<Stored> {
     const row = await this.infrastructure.db.setting.findUnique({ where: { key: SETTING_KEY } });
+    const saved = row?.value as Partial<Stored> | undefined;
     const now = new Date().toISOString();
     // Settings saved before Telegram existed take its defaults.
     return {
@@ -168,7 +209,9 @@ export class NotificationSettings {
       telegramSince: now,
       encryptedTelegramToken: null,
       telegramBot: null,
-      ...(row?.value as Partial<Stored> | undefined),
+      ...saved,
+      // Settings saved before notices could be chosen get what the channels heard then.
+      notices: withDefaults(saved?.notices),
     };
   }
   private async write(value: Stored) {
@@ -249,7 +292,7 @@ export class NotificationSettings {
         message: "Provide a password when changing the SMTP connection",
       });
     }
-    const { smtpPassword, discordWebhook, telegramToken, ...publicValues } = input;
+    const { smtpPassword, discordWebhook, telegramToken, notices, ...publicValues } = input;
     let { encryptedTelegramToken, telegramBot } = previous;
     if (telegramToken !== undefined) {
       const token = telegramToken.trim();
@@ -281,6 +324,7 @@ export class NotificationSettings {
     const now = new Date().toISOString();
     await this.write({
       ...publicValues,
+      notices: noticesFrom(notices, previous.notices),
       encryptedPassword,
       encryptedWebhook,
       emailSince: input.emailEnabled && !previous.emailEnabled ? now : previous.emailSince,

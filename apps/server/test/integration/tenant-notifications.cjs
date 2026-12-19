@@ -156,6 +156,46 @@ async function main() {
       [`email smtp.platform.invalid ana@example.invalid ${origin}/k7x2p${issuePath}`],
     );
 
+    // Comments reach the channel only once chosen; an unchosen kind stops reaching it. Kinds
+    // left out of a save keep their choice.
+    const discordOnly = (lines) => lines.filter((line) => line.startsWith("discord"));
+    const comment = {
+      issueId: issue.id,
+      status: "COMMENT",
+      audience: "reporter",
+      actorId: admin.id,
+    };
+    assert.deepEqual(discordOnly(await run("issue.updated", comment)), []);
+    const chosen = await settings.save({
+      ...platformChannels,
+      notices: { "issue.comment": { discord: true }, "request.available": { discord: false } },
+    });
+    assert.deepEqual(chosen.notices["issue.comment"], { discord: true, telegram: false });
+    assert.deepEqual(discordOnly(await run("issue.updated", comment)), [
+      `discord platform channel ${origin}${issuePath}`,
+    ]);
+    assert.deepEqual(
+      discordOnly(await run("request.status", { requestId: request.id, status: "AVAILABLE" })),
+      [],
+    );
+    await settings.save(platformChannels);
+    assert.equal((await settings.publicSettings()).notices["issue.comment"].discord, true);
+    for (const notices of [
+      { "issue.deleted": { discord: true } },
+      { "issue.comment": { email: true } },
+      { "issue.comment": { discord: "yes" } },
+      { "issue.comment": true },
+    ]) {
+      await assert.rejects(
+        settings.save({ ...platformChannels, notices }),
+        (error) => error.getResponse().code === "INVALID_NOTICES",
+      );
+    }
+    await settings.save({
+      ...platformChannels,
+      notices: { "issue.comment": { discord: false }, "request.available": { discord: true } },
+    });
+
     // Telegram: the platform's bot, checked with Telegram.
     const botToken = "424242424:" + "B".repeat(35);
     settings.telegram = (token) => ({
@@ -237,7 +277,7 @@ async function main() {
     const logged = new Set((await settings.deliveries()).map((item) => item.tenantId));
     assert.deepEqual([...logged].sort(), [a.id, b.id, "platform"].sort());
     console.log(
-      "Tenant notifications integration passed: reseller settings dropped, every environment's people mailed through the platform with their own address, the same email at two environments, platform administrators, one Discord and Telegram channel for everyone, Telegram token checks, linking by code (old reseller codes refused) and unlinking, and one delivery log.",
+      "Tenant notifications integration passed: reseller settings dropped, every environment's people mailed through the platform with their own address, the same email at two environments, platform administrators, one Discord and Telegram channel for everyone, notice kinds chosen per channel, Telegram token checks, linking by code (old reseller codes refused) and unlinking, and one delivery log.",
     );
   } finally {
     await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
