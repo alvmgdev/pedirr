@@ -1,7 +1,7 @@
 import { ServiceUnavailableException } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
 import { Infrastructure } from "../infrastructure";
-import { NotificationConfig, NotificationSettings } from "../settings/notifications";
+import { NotificationSettings } from "../settings/notifications";
 import { PLATFORM_TENANT } from "../tenants";
 import { DiscordChannel, EmailChannel, NotificationChannel, renderNotice } from "./channels";
 import { TelegramChannel } from "./telegram";
@@ -17,8 +17,6 @@ type NoticeTarget = {
   /** Where it opens, after the environment's address prefix. */
   path: string;
   users: Recipient[];
-  /** Environments whose Discord channel hears about it. */
-  channels: Set<string>;
 };
 /** Accounts read without their environment (older callers) belong to the platform. */
 const recipient = (user: { email: string; locale: string; tenantId?: string }): Recipient => ({
@@ -51,69 +49,57 @@ export class Notifications {
     if (!notice) {
       return;
     }
-    const { title, status, path, users, channels } = notice;
-    // Every environment delivers with its own settings and links to its own address: a
-    // reseller's people only ever hear from the reseller, the platform's from the platform.
-    const tenants = [...new Set([...users.map((user) => user.tenantId), ...channels])];
-    const prefixes = await this.prefixes(tenants);
-    const configs = new Map<string, NotificationConfig>();
-    for (const tenantId of tenants) {
-      configs.set(tenantId, await this.settings.configuration(tenantId));
-    }
-    // Every environment posts to Telegram with the platform's bot; without one, nobody does.
-    const telegramToken = [...configs.values()].some(
-      (config) => config.telegramEnabled && config.telegramChatId,
-    )
-      ? (configs.get(PLATFORM_TENANT) ?? (await this.settings.configuration())).telegramToken
-      : "";
+    const { title, status, path, users } = notice;
+    // The platform's settings deliver everything. Each person's link opens at their own
+    // environment's address; the channels link to the platform's.
+    const prefixes = await this.prefixes([...new Set(users.map((user) => user.tenantId))]);
+    const config = await this.settings.configuration();
     const deliveries: {
       channel: "email" | "discord" | "telegram";
       recipient: string;
       locale: string;
       tenantId: string;
     }[] = [];
-    for (const tenantId of tenants) {
-      const config = configs.get(tenantId)!;
-      if (config.emailEnabled && event.createdAt >= new Date(config.emailSince)) {
-        const recipients = new Map(
-          users
-            .filter((user) => user.tenantId === tenantId)
-            .map((user) => [user.email, user.locale]),
-        );
-        for (const [address, locale] of recipients) {
-          deliveries.push({ channel: "email", recipient: address, locale, tenantId });
-        }
-      }
-      // Discord channels hear about requests and new issues, not each issue update.
-      if (
-        channels.has(tenantId) &&
-        config.discordEnabled &&
-        event.type !== "issue.updated" &&
-        event.createdAt >= new Date(config.discordSince)
-      ) {
+    if (config.emailEnabled && event.createdAt >= new Date(config.emailSince)) {
+      // The same address can belong to people at two environments: each hears with its own link.
+      const recipients = new Map(
+        users.map((user) => [`${user.tenantId} ${user.email}`, user] as const),
+      );
+      for (const user of recipients.values()) {
         deliveries.push({
-          channel: "discord",
-          recipient: createHash("sha256").update(config.discordWebhook).digest("hex"),
-          locale: config.discordLocale,
-          tenantId,
+          channel: "email",
+          recipient: user.email,
+          locale: user.locale,
+          tenantId: user.tenantId,
         });
       }
-      // A linked Telegram group or channel hears what a Discord channel would.
-      if (
-        channels.has(tenantId) &&
-        telegramToken &&
-        config.telegramEnabled &&
-        config.telegramChatId &&
-        event.type !== "issue.updated" &&
-        event.createdAt >= new Date(config.telegramSince)
-      ) {
-        deliveries.push({
-          channel: "telegram",
-          recipient: config.telegramChatId,
-          locale: config.telegramLocale,
-          tenantId,
-        });
-      }
+    }
+    // Discord and Telegram hear about requests and new issues, not each issue update.
+    if (
+      config.discordEnabled &&
+      event.type !== "issue.updated" &&
+      event.createdAt >= new Date(config.discordSince)
+    ) {
+      deliveries.push({
+        channel: "discord",
+        recipient: createHash("sha256").update(config.discordWebhook).digest("hex"),
+        locale: config.discordLocale,
+        tenantId: PLATFORM_TENANT,
+      });
+    }
+    if (
+      config.telegramToken &&
+      config.telegramEnabled &&
+      config.telegramChatId &&
+      event.type !== "issue.updated" &&
+      event.createdAt >= new Date(config.telegramSince)
+    ) {
+      deliveries.push({
+        channel: "telegram",
+        recipient: config.telegramChatId,
+        locale: config.telegramLocale,
+        tenantId: PLATFORM_TENANT,
+      });
     }
     const origin = new URL(required("APP_ORIGIN")).origin;
     let failure: unknown;
@@ -158,7 +144,7 @@ export class Notifications {
         });
         const channel = { email: this.email, discord: this.discord, telegram: this.telegram };
         await channel[target.channel].send(
-          { ...configs.get(target.tenantId)!, telegramToken },
+          config,
           target.recipient,
           renderNotice(target.locale, title, status, origin + prefixes.get(target.tenantId) + path),
           record.id,
@@ -209,8 +195,6 @@ export class Notifications {
       return undefined;
     }
     const users = request.subscribers.map((subscription) => recipient(subscription.user));
-    // The platform's channel hears about every request; a reseller's about its own people's.
-    const channels = new Set([PLATFORM_TENANT, ...users.map((user) => user.tenantId)]);
     if (event.type === "request.created") {
       users.push(...(await this.admins()));
     }
@@ -219,7 +203,6 @@ export class Notifications {
       status: payload.status,
       path: `/requests/${request.id}`,
       users,
-      channels,
     };
   }
   private async issueNotice(event: OutboxEvent): Promise<NoticeTarget | undefined> {
@@ -254,8 +237,6 @@ export class Notifications {
       status: event.type === "issue.created" ? "OPEN" : (payload.status ?? "COMMENT"),
       path: `/issues/${issue.id}`,
       users,
-      // New issues reach the platform's channel and the reporter's reseller's.
-      channels: new Set([PLATFORM_TENANT, recipient(issue.reporter).tenantId]),
     };
   }
   /** Platform administrators, who approve requests and answer issues from every environment. */

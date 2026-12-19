@@ -102,11 +102,6 @@ const ROUTES = {
     "GET reseller/clients/{id}",
     "PATCH reseller/clients/{id}",
     "POST reseller/clients/{id}/password",
-    "GET reseller/notifications",
-    "PUT reseller/notifications",
-    "GET reseller/notifications/deliveries",
-    "POST reseller/notifications/telegram/link",
-    "DELETE reseller/notifications/telegram/link",
   ],
 };
 
