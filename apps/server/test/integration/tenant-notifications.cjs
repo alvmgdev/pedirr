@@ -4,6 +4,7 @@ const { execFileSync } = require("node:child_process");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { PrismaClient } = require("@prisma/client");
+const { ServiceUnavailableException } = require("@nestjs/common");
 const Redis = require("ioredis");
 const { Notifications } = require("../../dist/notifications/service");
 const { NotificationSettings } = require("../../dist/settings/notifications");
@@ -250,7 +251,16 @@ async function main() {
         }
         return { username: "PedirrTestBot" };
       },
+      getChat: async (chatId) => {
+        // Telegram answers 400 for chats the bot is not in.
+        if (chatId !== "-3003" && chatId !== "@pedirr_news") {
+          throw new ServiceUnavailableException({ code: "TELEGRAM_DELIVERY_FAILED" });
+        }
+        return { id: -3003, title: "Pedirr News" };
+      },
+      sendMessage: async (chatId, text) => telegramPosts.push([chatId, text]),
     });
+    const telegramPosts = [];
     const withTelegram = (extra) => ({ ...platformChannels, ...extra });
     const refused = (expected) => (error) => error.getResponse().code === expected;
     await assert.rejects(
@@ -316,11 +326,51 @@ async function main() {
       refused("TELEGRAM_NOT_CONFIGURED"),
     );
 
+    // The platform administrator can link a chat by its ID or @username instead of a code; the
+    // bot must already be there.
+    for (const chatId of ["not a chat", "-123", "@x"]) {
+      await assert.rejects(
+        settings.setTelegramChat(chatId),
+        (error) => error.getResponse().code === "TELEGRAM_CHAT_NOT_FOUND",
+      );
+    }
+    await assert.rejects(
+      settings.sendTest("telegram"),
+      (error) => error.getResponse().code === "TELEGRAM_NOT_LINKED",
+    );
+    const byId = await settings.setTelegramChat(" @pedirr_news ");
+    assert.deepEqual(byId.telegramChat, { title: "Pedirr News" });
+    assert.equal((await settings.configuration()).telegramChatId, "-3003");
+    // Test messages go out with the saved settings, in each channel's language.
+    await settings.save({ ...platformChannels, telegramLocale: "es" });
+    assert.deepEqual(await settings.sendTest("telegram"), { sent: true });
+    assert.deepEqual(telegramPosts.at(-1), [
+      "-3003",
+      "Mensaje de prueba de Pedirr: este canal está listo para recibir avisos.",
+    ]);
+    const discordTests = [];
+    settings.channels.discord = {
+      send: async (config, _recipient, notice) =>
+        discordTests.push([config.discordWebhook, notice.message]),
+    };
+    await settings.sendTest("discord");
+    assert.deepEqual(discordTests, [
+      [
+        "https://discord.com/api/webhooks/1/platform",
+        "Pedirr test message: this channel is ready for notices.",
+      ],
+    ]);
+    await settings.save({ ...platformChannels, discordEnabled: false, discordWebhook: "" });
+    await assert.rejects(
+      settings.sendTest("discord"),
+      (error) => error.getResponse().code === "DISCORD_WEBHOOK_REQUIRED",
+    );
+
     // The delivery log holds every environment's deliveries.
     const logged = new Set((await settings.deliveries()).map((item) => item.tenantId));
     assert.deepEqual([...logged].sort(), [a.id, b.id, "platform"].sort());
     console.log(
-      "Tenant notifications integration passed: reseller settings dropped, every environment's people mailed through the platform with their own address, the same email at two environments, platform administrators, one Discord and Telegram channel for everyone, notice kinds chosen per channel, messages with placeholders (custom, restored, refused), Telegram token checks, linking by code (old reseller codes refused) and unlinking, and one delivery log.",
+      "Tenant notifications integration passed: reseller settings dropped, every environment's people mailed through the platform with their own address, the same email at two environments, platform administrators, one Discord and Telegram channel for everyone, notice kinds chosen per channel, messages with placeholders (custom, restored, refused), Telegram token checks, linking by code (old reseller codes refused) or by chat ID, unlinking, test messages, and one delivery log.",
     );
   } finally {
     await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);

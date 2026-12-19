@@ -27,7 +27,13 @@ import { Admin } from "../auth";
 import { Infrastructure } from "../infrastructure";
 import { PLATFORM_TENANT } from "../tenants";
 import { SecretBox } from "./secrets";
-import { TELEGRAM_TOKEN, telegramClient } from "../notifications/telegram";
+import {
+  TELEGRAM_CHAT,
+  TELEGRAM_TOKEN,
+  TelegramChannel,
+  telegramClient,
+} from "../notifications/telegram";
+import { DiscordChannel, NotificationChannel } from "../notifications/channels";
 import {
   DEFAULT_MESSAGES,
   MESSAGE_MAX_LENGTH,
@@ -45,6 +51,25 @@ import {
  */
 const SETTING_KEY = "notifications";
 
+export class TelegramChatInput {
+  @ApiProperty({
+    description:
+      "The group or channel ID (such as -1001234567890) or a public channel's @username.",
+  })
+  @IsString()
+  @MaxLength(64)
+  chatId!: string;
+}
+export class NotificationTestInput {
+  @ApiProperty({ enum: ["discord", "telegram"] })
+  @IsIn(["discord", "telegram"])
+  channel!: "discord" | "telegram";
+}
+/** What a test posts, in the channel's language. */
+const TEST_MESSAGES: Record<string, string> = {
+  en: "Pedirr test message: this channel is ready for notices.",
+  es: "Mensaje de prueba de Pedirr: este canal está listo para recibir avisos.",
+};
 export class NotificationInput {
   @ApiProperty() @IsBoolean() emailEnabled!: boolean;
   @ApiProperty() @IsString() @MaxLength(253) smtpHost!: string;
@@ -234,6 +259,11 @@ export class NotificationSettings {
   private readonly box = new SecretBox();
   /** How the bot token is checked with Telegram; replaced in tests. */
   telegram = telegramClient;
+  /** How test messages are posted; replaced in tests. */
+  channels: Record<"discord" | "telegram", NotificationChannel> = {
+    discord: new DiscordChannel(),
+    telegram: new TelegramChannel((token) => this.telegram(token)),
+  };
   constructor(private readonly infrastructure: Infrastructure) {}
   private async stored(): Promise<Stored> {
     const row = await this.infrastructure.db.setting.findUnique({ where: { key: SETTING_KEY } });
@@ -427,6 +457,68 @@ export class NotificationSettings {
     await this.infrastructure.redis.del(CODE_KEY);
     await this.infrastructure.redis.zrem(TELEGRAM_PENDING, PLATFORM_TENANT);
   }
+  /**
+   * Links a chat by its ID instead of a code: the platform administrator's alternative to
+   * posting "/link CODE". The bot must already be in the chat, which Telegram confirms.
+   */
+  async setTelegramChat(chatId: string) {
+    const { telegramToken } = await this.configuration();
+    if (!telegramToken) {
+      throw telegramNotConfigured();
+    }
+    const id = chatId.trim();
+    const notFound = () =>
+      new BadRequestException({
+        code: "TELEGRAM_CHAT_NOT_FOUND",
+        message: "The bot is not in that group or channel",
+      });
+    if (!TELEGRAM_CHAT.test(id)) {
+      throw notFound();
+    }
+    let chat;
+    try {
+      chat = await this.telegram(telegramToken).getChat(id);
+    } catch (error) {
+      const code =
+        error instanceof HttpException && (error.getResponse() as { code?: string }).code;
+      throw code === "TELEGRAM_DELIVERY_FAILED" || code === "TELEGRAM_FORBIDDEN"
+        ? notFound()
+        : error;
+    }
+    await this.linkTelegram({
+      id: String(chat.id),
+      title: chat.title ?? (chat.username ? `@${chat.username}` : String(chat.id)),
+    });
+    return this.publicSettings();
+  }
+  /** Posts a test message with the saved settings, whether or not the channel is enabled. */
+  async sendTest(channel: "discord" | "telegram") {
+    const config = await this.configuration();
+    if (channel === "discord" && !config.discordWebhook) {
+      throw new BadRequestException({
+        code: "DISCORD_WEBHOOK_REQUIRED",
+        message: "Provide a Discord webhook",
+      });
+    }
+    if (channel === "telegram" && !config.telegramToken) {
+      throw telegramNotConfigured();
+    }
+    if (channel === "telegram" && !config.telegramChatId) {
+      throw new BadRequestException({
+        code: "TELEGRAM_NOT_LINKED",
+        message: "Link a group or channel first",
+      });
+    }
+    const locale = channel === "discord" ? config.discordLocale : config.telegramLocale;
+    const message = TEST_MESSAGES[locale] ?? TEST_MESSAGES.en;
+    await this.channels[channel].send(
+      config,
+      channel === "telegram" ? config.telegramChatId! : "test",
+      { subject: message, text: "", url: "", message },
+      "test",
+    );
+    return { sent: true };
+  }
   async unlinkTelegram() {
     const previous = await this.stored();
     await this.write({ ...previous, telegramChatId: null, telegramChatTitle: null });
@@ -458,5 +550,11 @@ export class NotificationSettingsController {
   }
   @Delete("telegram/link") unlinkTelegram() {
     return this.settings.unlinkTelegram();
+  }
+  @Put("telegram/chat") setTelegramChat(@Body() input: TelegramChatInput) {
+    return this.settings.setTelegramChat(input.chatId);
+  }
+  @Post("test") sendTest(@Body() input: NotificationTestInput) {
+    return this.settings.sendTest(input.channel);
   }
 }

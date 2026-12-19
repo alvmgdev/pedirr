@@ -580,6 +580,8 @@ const responses: Record<string, Schema> = {
   "GET admin/settings/notifications/deliveries": array(ref("NotificationDelivery")),
   "POST admin/settings/notifications/telegram/link": ref("TelegramLink"),
   "DELETE admin/settings/notifications/telegram/link": ref("NotificationSettingsResult"),
+  "PUT admin/settings/notifications/telegram/chat": ref("NotificationSettingsResult"),
+  "POST admin/settings/notifications/test": object({ sent: boolean }),
 };
 
 export function completeOpenApi(document: OpenAPIObject, origin: string): OpenAPIObject {

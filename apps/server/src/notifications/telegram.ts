@@ -4,7 +4,9 @@ import { Notice, NotificationChannel } from "./channels";
 
 /** A bot token as @BotFather issues it: the bot's numeric ID, a colon and a secret. */
 export const TELEGRAM_TOKEN = /^\d{5,15}:[A-Za-z0-9_-]{30,}$/;
-type Chat = { id: number | string; title?: string; username?: string };
+export type Chat = { id: number | string; title?: string; username?: string };
+/** A group, supergroup or channel ID ("-100…"), or a public channel's @username. */
+export const TELEGRAM_CHAT = /^(-?\d{1,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$/;
 type Post = { text?: string; chat: Chat };
 export type TelegramUpdate = { update_id: number; message?: Post; channel_post?: Post };
 
@@ -65,6 +67,10 @@ export class TelegramApi {
       allowed_updates: ["message", "channel_post"],
     });
   }
+  /** The chat, if the bot is in it; Telegram answers 400 for chats the bot cannot see. */
+  getChat(chatId: string) {
+    return this.call<Chat>("getChat", { chat_id: chatId });
+  }
   sendMessage(chatId: string, text: string) {
     return this.call<unknown>("sendMessage", {
       chat_id: chatId,
@@ -73,7 +79,7 @@ export class TelegramApi {
     });
   }
 }
-export type TelegramClient = Pick<TelegramApi, "getMe" | "getUpdates" | "sendMessage">;
+export type TelegramClient = Pick<TelegramApi, "getMe" | "getUpdates" | "getChat" | "sendMessage">;
 export const telegramClient = (token: string): TelegramClient => new TelegramApi(token);
 
 /** Posts notices to a linked group or channel with the platform's bot. */
