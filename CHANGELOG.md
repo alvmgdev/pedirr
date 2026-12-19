@@ -2,13 +2,14 @@
 
 All notable changes are recorded here. Versions follow [Semantic Versioning](https://semver.org/); while the major version is 0, minor releases may include breaking changes.
 
-## Unreleased
+## 2.5.0 - 2026-12-19
 
 - Notifications are now the platform administrator's alone. Resellers no longer have a Notifications tab or their own email, Discord and Telegram settings; what they had saved is deleted, along with its encrypted secrets and linked Telegram chat. Their clients still get every email they got before, now sent through the platform's SMTP, with links to their reseller's address. The platform's Discord channel and Telegram chat hear about every environment, and its delivery log shows every delivery. The `/api/v1/reseller/notifications` routes are removed.
 - Choose what Discord and Telegram get. Notifications list every kind of notice (new request, approved, rejected, downloading, available; new issue, new comment, in progress, resolved, closed, reopened) with a switch per channel. Issue comments and status changes can now reach the channels; existing settings keep what they posted before, requests and new issues. Reopened issues are now worded as such.
 - Write the message each kind of notice posts to Discord and Telegram. Every kind has a default in English that can be changed from its row, with placeholders inserted by a click (`{title}`, `{status}`, `{user}`, `{environment}`, `{link}`, and `{category}` and `{comment}` for issues) and a preview with example data. Messages are plain text with their line breaks; a line left empty by its placeholders is dropped. Changed messages are marked and can go back to the default. Email keeps its own wording.
 - Link the Telegram group or channel by entering its ID (such as `-1001234567890`) or a public channel's @username, as an alternative to posting a code; Pedirr checks with Telegram that the bot is there.
 - "Send a test message" for Discord and Telegram posts a message with the saved settings, even while the channel is off, and says whether it worked. Telegram and Discord errors now explain what to fix.
+- Dependencies patched for new advisories in cross-spawn, minimatch, semver and vite (vite 8.4).
 
 ## 2.4.0 - 2026-11-28
 
