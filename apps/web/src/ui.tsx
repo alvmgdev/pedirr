@@ -153,7 +153,12 @@ export function InfoTip({ label, children }: { label: string; children: ReactNod
       width,
     });
   };
-  const hide = () => setPlace(null);
+  // Opened by a click (or Enter) rather than by hovering: it stays until clicked again or left.
+  const pinned = useRef(false);
+  const hide = () => {
+    pinned.current = false;
+    setPlace(null);
+  };
   useEffect(() => {
     if (!open) {
       return;
@@ -170,7 +175,7 @@ export function InfoTip({ label, children }: { label: string; children: ReactNod
     <span
       className="info-tip"
       onPointerEnter={(event) => event.pointerType === "mouse" && show()}
-      onPointerLeave={(event) => event.pointerType === "mouse" && hide()}
+      onPointerLeave={(event) => event.pointerType === "mouse" && !pinned.current && hide()}
     >
       <button
         ref={button}
@@ -178,7 +183,15 @@ export function InfoTip({ label, children }: { label: string; children: ReactNod
         aria-label={label}
         aria-expanded={open}
         aria-controls={id}
-        onClick={() => (open ? hide() : show())}
+        // A click on a bubble that hovering opened keeps it open, rather than closing it at once.
+        onClick={() => {
+          if (open && pinned.current) {
+            hide();
+          } else {
+            pinned.current = true;
+            show();
+          }
+        }}
         onBlur={hide}
         onKeyDown={(event) => event.key === "Escape" && hide()}
       >
