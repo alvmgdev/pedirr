@@ -24,6 +24,7 @@ export function renderNotice(locale: string, title: string, status: string, url:
       IN_PROGRESS: "Issue in progress",
       RESOLVED: "Issue resolved",
       CLOSED: "Issue closed",
+      REOPENED: "Issue reopened",
       COMMENT: "New comment on an issue",
     },
     es: {
@@ -36,6 +37,7 @@ export function renderNotice(locale: string, title: string, status: string, url:
       IN_PROGRESS: "Incidencia en curso",
       RESOLVED: "Incidencia resuelta",
       CLOSED: "Incidencia cerrada",
+      REOPENED: "Incidencia reabierta",
       COMMENT: "Nuevo comentario en una incidencia",
     },
   };

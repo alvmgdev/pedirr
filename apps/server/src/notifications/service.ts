@@ -5,6 +5,7 @@ import { NotificationSettings } from "../settings/notifications";
 import { PLATFORM_TENANT } from "../tenants";
 import { DiscordChannel, EmailChannel, NotificationChannel, renderNotice } from "./channels";
 import { TelegramChannel } from "./telegram";
+import { noticeType } from "./notices";
 import { errorCode } from "../jobs/fulfillment";
 import { required } from "../config";
 import { OutboxEvent } from "@prisma/client";
@@ -74,10 +75,12 @@ export class Notifications {
         });
       }
     }
-    // Discord and Telegram hear about requests and new issues, not each issue update.
+    // Discord and Telegram get the kinds of notice chosen for each.
+    const kind = noticeType(event.type, status);
     if (
+      kind &&
+      config.notices[kind].discord &&
       config.discordEnabled &&
-      event.type !== "issue.updated" &&
       event.createdAt >= new Date(config.discordSince)
     ) {
       deliveries.push({
@@ -88,10 +91,11 @@ export class Notifications {
       });
     }
     if (
+      kind &&
+      config.notices[kind].telegram &&
       config.telegramToken &&
       config.telegramEnabled &&
       config.telegramChatId &&
-      event.type !== "issue.updated" &&
       event.createdAt >= new Date(config.telegramSince)
     ) {
       deliveries.push({
@@ -234,7 +238,13 @@ export class Notifications {
         : await this.admins(payload.actorId);
     return {
       title: requestTitle(issue.request) + (issue.part ? ` · ${issue.part}` : ""),
-      status: event.type === "issue.created" ? "OPEN" : (payload.status ?? "COMMENT"),
+      // An update back to open is a reopening, not a new issue.
+      status:
+        event.type === "issue.created"
+          ? "OPEN"
+          : payload.status === "OPEN"
+            ? "REOPENED"
+            : (payload.status ?? "COMMENT"),
       path: `/issues/${issue.id}`,
       users,
     };

@@ -4,6 +4,7 @@ const nodemailer = require("nodemailer");
 const { EmailChannel, DiscordChannel, renderNotice } = require("../dist/notifications/channels");
 const { Notifications } = require("../dist/notifications/service");
 const { discordUrl } = require("../dist/settings/notifications");
+const { noticeType, withDefaults, NOTICE_TYPES } = require("../dist/notifications/notices");
 const originalFetch = global.fetch,
   originalTransport = nodemailer.createTransport;
 afterEach(() => {
@@ -23,7 +24,35 @@ const config = {
   emailSince: "2020-01-01",
   discordSince: "2020-01-01",
   discordLocale: "es",
+  notices: withDefaults(),
 };
+test("each event is a kind of notice the channels can be told about", () => {
+  assert.equal(noticeType("request.created", "PENDING"), "request.created");
+  assert.equal(noticeType("request.created", "APPROVED"), "request.created");
+  assert.equal(noticeType("request.status", "AVAILABLE"), "request.available");
+  assert.equal(noticeType("request.status", "PENDING"), undefined);
+  assert.equal(noticeType("issue.created", "OPEN"), "issue.created");
+  assert.equal(noticeType("issue.updated", "COMMENT"), "issue.comment");
+  assert.equal(noticeType("issue.updated", "REOPENED"), "issue.reopened");
+  assert.equal(noticeType("request.fulfill", undefined), undefined);
+  // By default the channels hear what they did before: requests and new issues.
+  const defaults = withDefaults();
+  assert.deepEqual(
+    NOTICE_TYPES.filter((type) => defaults[type].discord),
+    [
+      "request.created",
+      "request.approved",
+      "request.rejected",
+      "request.downloading",
+      "request.available",
+      "issue.created",
+    ],
+  );
+  // Saved choices win; kinds without one keep their default.
+  const saved = withDefaults({ "issue.comment": { telegram: true } });
+  assert.deepEqual(saved["issue.comment"], { discord: false, telegram: true });
+  assert.deepEqual(saved["request.created"], { discord: true, telegram: true });
+});
 test("notices use the selected language and plain text content", () => {
   assert.match(
     renderNotice("es", "Game", "AVAILABLE", "https://example.invalid").text,
@@ -321,4 +350,27 @@ test("issue notices reach administrators when reported and the reporter when ans
     }),
     ["other-admin@example.invalid"],
   );
+  // Comments reach Discord once chosen, and requests stop once unchosen.
+  config.notices = withDefaults({ "issue.comment": { discord: true } });
+  assert.deepEqual(
+    await run("issue.updated", {
+      issueId: "issue",
+      status: "COMMENT",
+      audience: "reporter",
+      actorId: "admin",
+    }),
+    ["discord", "user@example.invalid"],
+  );
+  // Reopening is its own kind, with its own wording.
+  assert.deepEqual(
+    await run("issue.updated", {
+      issueId: "issue",
+      status: "OPEN",
+      audience: "admins",
+      actorId: "user",
+    }),
+    ["admin@example.invalid", "other-admin@example.invalid"],
+  );
+  assert.match(sent[0].subject, /Issue reopened/);
+  config.notices = withDefaults();
 });

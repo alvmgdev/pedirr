@@ -1,3 +1,4 @@
+import { NOTICE_TYPES } from "./notifications/notices";
 import { OpenAPIObject } from "@nestjs/swagger";
 import {
   SchemaObject,
@@ -440,6 +441,14 @@ const schemas: Record<string, SchemaObject> = {
     telegramLinkPending: {
       ...boolean,
       description: "A link code was issued and is neither used nor expired.",
+    },
+    notices: {
+      ...object(
+        Object.fromEntries(
+          NOTICE_TYPES.map((type) => [type, object({ discord: boolean, telegram: boolean })]),
+        ),
+      ),
+      description: "Which kinds of notice the Discord channel and the Telegram chat get.",
     },
   }),
   NotificationDelivery: object({
