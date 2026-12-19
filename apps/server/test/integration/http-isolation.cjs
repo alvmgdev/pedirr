@@ -93,6 +93,8 @@ const ROUTES = {
     "GET admin/settings/notifications/deliveries",
     "POST admin/settings/notifications/telegram/link",
     "DELETE admin/settings/notifications/telegram/link",
+    "PUT admin/settings/notifications/telegram/chat",
+    "POST admin/settings/notifications/test",
   ],
   // A reseller's administrator only, always for its own reseller.
   reseller: [
