@@ -2194,6 +2194,133 @@ th {
 .notice-choices tbody:last-child tr:last-child th {
   border-bottom: 0;
 }
+.notice-choices .message-toggle {
+  width: 132px;
+  text-align: right;
+}
+.message-toggle button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 4px 10px;
+  font-size: 14px;
+}
+.message-changed {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+.notice-choices tr.is-open th,
+.notice-choices tr.is-open td {
+  border-bottom: 0;
+}
+.notice-choices .message-row td {
+  width: auto;
+  padding: 4px 16px 20px;
+  text-align: left;
+}
+.message-editor {
+  display: grid;
+  gap: 10px;
+}
+.message-editor label {
+  margin-bottom: -4px;
+}
+.message-editor textarea {
+  width: 100%;
+  min-height: 108px;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 14px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.message-editor > p {
+  margin: 0;
+  font-size: 13px;
+}
+.placeholder-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.placeholder-chip {
+  min-height: 30px;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent-ink);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 500;
+}
+.placeholder-chip:hover {
+  border-color: var(--accent);
+}
+.message-preview {
+  padding: 12px 14px;
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent-soft);
+}
+.message-preview span {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--subtle);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.message-preview p {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.message-editor > button {
+  justify-self: start;
+}
+/* Phones: fixed columns, so the table and its open message fit the screen. */
+@media (max-width: 640px) {
+  .notice-choices table {
+    table-layout: fixed;
+  }
+  .notice-choices th,
+  .notice-choices td {
+    padding-inline: 10px;
+  }
+  .notice-choices td,
+  .notice-choices thead th:not(:first-child) {
+    width: 64px;
+  }
+  .notice-choices .message-toggle,
+  .notice-choices thead th:last-child {
+    width: 84px;
+  }
+  .message-toggle button {
+    padding-inline: 8px;
+  }
+  /* The custom mark shrinks to a dot; its name stays for assistive technology. */
+  .message-changed {
+    width: 8px;
+    height: 8px;
+    padding: 0;
+    overflow: hidden;
+    background: var(--accent);
+    color: transparent;
+    font-size: 0;
+  }
+  .notice-choices .message-row td {
+    width: auto;
+    padding-inline: 10px;
+  }
+}
 .notice-choices input[type="checkbox"] {
   display: block;
   width: 18px;

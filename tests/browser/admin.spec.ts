@@ -19,6 +19,22 @@ const notices = Object.fromEntries(
     return [kind, { discord: on, telegram: on }];
   }),
 );
+/** Each kind's message, its default and its placeholders, as the server sends them. */
+const defaultMessages = Object.fromEntries(
+  Object.keys(notices).map((kind) => [kind, `${kind}: {title}\n{link}`]),
+);
+const messageSettings = {
+  messages: defaultMessages,
+  defaultMessages,
+  placeholders: Object.fromEntries(
+    Object.keys(notices).map((kind) => [
+      kind,
+      kind.startsWith("issue.")
+        ? ["title", "status", "user", "environment", "link", "category", "comment"]
+        : ["title", "status", "user", "environment", "link"],
+    ]),
+  ),
+};
 const admin = {
   id: "admin-1",
   email: "admin@example.invalid",
@@ -162,6 +178,7 @@ test("notification form preserves saved secrets when fields are left blank", asy
     hasSmtpPassword: true,
     hasDiscordWebhook: true,
     notices,
+    ...messageSettings,
   };
   let saved = false;
   await page.route("**/api/v1/**", async (route) => {
@@ -185,6 +202,9 @@ test("notification form preserves saved secrets when fields are left blank", asy
         expect(Object.keys(input.notices)).toHaveLength(11);
         expect(input.notices["issue.comment"]).toEqual({ discord: false, telegram: true });
         expect(input.notices["request.available"]).toEqual({ discord: true, telegram: true });
+        // Every message is sent; the one edited carries the placeholder inserted.
+        expect(Object.keys(input.messages)).toHaveLength(11);
+        expect(input.messages["issue.comment"]).toBe("💬 {user}: {comment}");
         saved = true;
       }
       body = settings;
@@ -200,6 +220,22 @@ test("notification form preserves saved secrets when fields are left blank", asy
   await expect(choices.getByLabel("New request on Discord")).toBeChecked();
   await expect(choices.getByLabel("New comment on an issue on Telegram")).not.toBeChecked();
   await choices.getByLabel("New comment on an issue on Telegram").click();
+  // Each kind's message opens below its row, with its placeholders and a live preview.
+  await choices
+    .getByRole("button", { name: "Edit the message for New comment on an issue" })
+    .click();
+  const message = choices.getByLabel("Message for New comment on an issue", { exact: true });
+  await expect(message).toHaveValue("issue.comment: {title}\n{link}");
+  await message.fill("💬 {user}: ");
+  await choices.getByRole("button", { name: /^Insert \{comment\}/ }).click();
+  await expect(message).toHaveValue("💬 {user}: {comment}");
+  await expect(choices.getByText("💬 fan@example.com: The audio is out of sync")).toBeVisible();
+  await expect(choices.getByRole("button", { name: "Restore the default message" })).toBeVisible();
+  // Requests offer no category or comment.
+  await choices.getByRole("button", { name: "Edit the message for New request" }).click();
+  await expect(choices.getByRole("button", { name: /^Insert \{link\}/ })).toHaveCount(1);
+  await expect(choices.getByRole("button", { name: /^Insert \{comment\}/ })).toHaveCount(0);
+  await choices.getByRole("button", { name: "Close the message for New request" }).click();
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("Changes saved", { exact: true })).toBeVisible();
   expect(saved).toBe(true);
@@ -220,6 +256,7 @@ test("the platform sets its Telegram bot with a token that is never shown again"
     hasSmtpPassword: false,
     hasDiscordWebhook: false,
     notices,
+    ...messageSettings,
     telegramEnabled: false,
     telegramLocale: "en",
     telegramBot: null as string | null,
@@ -273,6 +310,7 @@ test("the platform links its Telegram group by posting a one-time code", async (
     hasSmtpPassword: false,
     hasDiscordWebhook: false,
     notices,
+    ...messageSettings,
     telegramEnabled: false,
     telegramLocale: "en",
     telegramBot: "PedirrAvisosBot",
