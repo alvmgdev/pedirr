@@ -2,6 +2,10 @@
 
 All notable changes are recorded here. Versions follow [Semantic Versioning](https://semver.org/); while the major version is 0, minor releases may include breaking changes.
 
+## Unreleased
+
+- Notifications are now the platform administrator's alone. Resellers no longer have a Notifications tab or their own email, Discord and Telegram settings; what they had saved is deleted, along with its encrypted secrets and linked Telegram chat. Their clients still get every email they got before, now sent through the platform's SMTP, with links to their reseller's address. The platform's Discord channel and Telegram chat hear about every environment, and its delivery log shows every delivery. The `/api/v1/reseller/notifications` routes are removed.
+
 ## 2.4.0 - 2026-11-28
 
 - A light theme. A sun and moon menu beside the language one chooses Dark (the default), Light or Same as the system; the choice is saved in the browser, so it applies before the page paints, and in the profile (PATCH `/me` with `theme`), so it follows each person to every device. Every colour is now a theme token; gold stays the brand, with a darker gold for text and focus rings on light backgrounds.

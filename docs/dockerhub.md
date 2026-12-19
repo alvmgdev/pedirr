@@ -6,11 +6,11 @@ Sports content requests for [Sportarr](https://sportarr.net). Users browse the S
 - Event and season requests with deduplication, shared subscriptions and availability checks
 - Fight cards requested by part (Early Prelims, Prelims, Main Card…), with each user's own status
 - Plans as content packages (whole sports or single leagues), and optional weekly request limits and expiration dates per user
-- Resellers: separate environments at `APP_ORIGIN/<code>/` with their own clients, a package of plans, an optional client limit and their own notification settings, isolated from each other
+- Resellers: separate environments at `APP_ORIGIN/<code>/` with their own clients, a package of plans, an optional client limit, isolated from each other
 - Manual review or automatic approval by role and by user
 - Private issue reports with comments and a resolution workflow
 - Background fulfillment that never changes your existing league monitoring settings
-- Email (SMTP), Discord and Telegram notifications; one Telegram bot for the platform, with a group or channel per environment
+- Email (SMTP), Discord and Telegram notifications, set up by the platform administrator for every environment
 - English and Spanish interface, dates in each browser's time zone, registration closed by default
 
 Writes to Sportarr require Sportarr 4.1.11 or a later 4.1 release.
