@@ -82,7 +82,7 @@ export class TelegramChannel implements NotificationChannel {
   async send(config: NotificationConfig, recipient: string, notice: Notice) {
     await this.client(config.telegramToken).sendMessage(
       recipient,
-      `${notice.subject}\n${notice.text}`,
+      notice.message ?? `${notice.subject}\n${notice.text}`,
     );
   }
 }

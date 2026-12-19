@@ -3,7 +3,8 @@ import nodemailer from "nodemailer";
 import { NotificationConfig } from "../settings/notifications";
 import { retrySeconds } from "../metadata/hub";
 
-export type Notice = { subject: string; text: string; url: string };
+/** What a delivery says: email uses subject and text; Discord and Telegram post `message`. */
+export type Notice = { subject: string; text: string; url: string; message?: string };
 export interface NotificationChannel {
   send(
     config: NotificationConfig,
@@ -12,36 +13,38 @@ export interface NotificationChannel {
     deliveryId: string,
   ): Promise<void>;
 }
+const LABELS: Record<string, Record<string, string>> = {
+  en: {
+    PENDING: "Pending approval",
+    APPROVED: "Approved",
+    REJECTED: "Rejected",
+    DOWNLOADING: "Downloading",
+    AVAILABLE: "Available",
+    OPEN: "Issue reported",
+    IN_PROGRESS: "Issue in progress",
+    RESOLVED: "Issue resolved",
+    CLOSED: "Issue closed",
+    REOPENED: "Issue reopened",
+    COMMENT: "New comment on an issue",
+  },
+  es: {
+    PENDING: "Pendiente de aprobación",
+    APPROVED: "Aprobada",
+    REJECTED: "Rechazada",
+    DOWNLOADING: "Descargando",
+    AVAILABLE: "Disponible",
+    OPEN: "Incidencia abierta",
+    IN_PROGRESS: "Incidencia en curso",
+    RESOLVED: "Incidencia resuelta",
+    CLOSED: "Incidencia cerrada",
+    REOPENED: "Incidencia reabierta",
+    COMMENT: "Nuevo comentario en una incidencia",
+  },
+};
+export const statusLabel = (locale: string, status: string) =>
+  (LABELS[locale] ?? LABELS.en)[status] ?? status;
 export function renderNotice(locale: string, title: string, status: string, url: string): Notice {
-  const labels: Record<string, Record<string, string>> = {
-    en: {
-      PENDING: "Pending approval",
-      APPROVED: "Approved",
-      REJECTED: "Rejected",
-      DOWNLOADING: "Downloading",
-      AVAILABLE: "Available",
-      OPEN: "Issue reported",
-      IN_PROGRESS: "Issue in progress",
-      RESOLVED: "Issue resolved",
-      CLOSED: "Issue closed",
-      REOPENED: "Issue reopened",
-      COMMENT: "New comment on an issue",
-    },
-    es: {
-      PENDING: "Pendiente de aprobación",
-      APPROVED: "Aprobada",
-      REJECTED: "Rechazada",
-      DOWNLOADING: "Descargando",
-      AVAILABLE: "Disponible",
-      OPEN: "Incidencia abierta",
-      IN_PROGRESS: "Incidencia en curso",
-      RESOLVED: "Incidencia resuelta",
-      CLOSED: "Incidencia cerrada",
-      REOPENED: "Incidencia reabierta",
-      COMMENT: "Nuevo comentario en una incidencia",
-    },
-  };
-  const label = (labels[locale] ?? labels.en)[status] ?? status;
+  const label = statusLabel(locale, status);
   const subject = `Pedirr · ${label}`;
   return { subject, text: `${title}\n${label}\n${url}`, url };
 }
@@ -95,7 +98,7 @@ export class DiscordChannel implements NotificationChannel {
         redirect: "error",
         signal: AbortSignal.timeout(15000),
         body: JSON.stringify({
-          content: `${notice.subject}\n${notice.text}`.slice(0, 2000),
+          content: (notice.message ?? `${notice.subject}\n${notice.text}`).slice(0, 2000),
           allowed_mentions: { parse: [] },
         }),
       });

@@ -93,6 +93,7 @@ async function main() {
           recipient:
             channel === "email" ? recipient : channel === "telegram" ? recipient : "channel",
           url: notice.url,
+          message: notice.message,
         }),
     });
     const worker = new Notifications(
@@ -196,6 +197,48 @@ async function main() {
       notices: { "issue.comment": { discord: false }, "request.available": { discord: true } },
     });
 
+    // Discord posts each kind's message: who asked and from which environment, with the link.
+    await run("request.created", { requestId: request.id, status: "PENDING", userIds: [ana.id] });
+    assert.equal(
+      sent.find((item) => item.channel === "discord").message,
+      `New request: UFC 334\nRequested by ana@example.invalid (Fight Club TV)\n${origin}${requestPath}`,
+    );
+    // The administrator's own message; the default is never stored, and an empty one restores it.
+    const custom = await settings.save({
+      ...platformChannels,
+      messages: { "request.created": "  📥 {title} · {user}\r\n{link}  ", "request.available": "" },
+    });
+    assert.equal(custom.messages["request.created"], "📥 {title} · {user}\n{link}");
+    assert.equal(custom.messages["request.available"], custom.defaultMessages["request.available"]);
+    assert.deepEqual(custom.placeholders["request.created"], [
+      "title",
+      "status",
+      "user",
+      "environment",
+      "link",
+    ]);
+    await run("request.created", { requestId: request.id, status: "PENDING", userIds: [ana.id] });
+    assert.equal(
+      sent.find((item) => item.channel === "discord").message,
+      `📥 UFC 334 · ana@example.invalid\n${origin}${requestPath}`,
+    );
+    await settings.save({
+      ...platformChannels,
+      messages: { "request.created": custom.defaultMessages["request.created"] },
+    });
+    const stored = await db.setting.findUnique({ where: { key: "notifications" } });
+    assert.deepEqual(stored.value.messages, {});
+    for (const [messages, code] of [
+      [{ "request.created": "x".repeat(1001) }, "MESSAGE_TOO_LONG"],
+      [{ "request.unknown": "Hi" }, "INVALID_MESSAGES"],
+      [{ "request.created": 5 }, "INVALID_MESSAGES"],
+    ]) {
+      await assert.rejects(
+        settings.save({ ...platformChannels, messages }),
+        (error) => error.getResponse().code === code,
+      );
+    }
+
     // Telegram: the platform's bot, checked with Telegram.
     const botToken = "424242424:" + "B".repeat(35);
     settings.telegram = (token) => ({
@@ -277,7 +320,7 @@ async function main() {
     const logged = new Set((await settings.deliveries()).map((item) => item.tenantId));
     assert.deepEqual([...logged].sort(), [a.id, b.id, "platform"].sort());
     console.log(
-      "Tenant notifications integration passed: reseller settings dropped, every environment's people mailed through the platform with their own address, the same email at two environments, platform administrators, one Discord and Telegram channel for everyone, notice kinds chosen per channel, Telegram token checks, linking by code (old reseller codes refused) and unlinking, and one delivery log.",
+      "Tenant notifications integration passed: reseller settings dropped, every environment's people mailed through the platform with their own address, the same email at two environments, platform administrators, one Discord and Telegram channel for everyone, notice kinds chosen per channel, messages with placeholders (custom, restored, refused), Telegram token checks, linking by code (old reseller codes refused) and unlinking, and one delivery log.",
     );
   } finally {
     await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);

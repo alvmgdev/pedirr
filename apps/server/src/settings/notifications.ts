@@ -28,7 +28,16 @@ import { Infrastructure } from "../infrastructure";
 import { PLATFORM_TENANT } from "../tenants";
 import { SecretBox } from "./secrets";
 import { TELEGRAM_TOKEN, telegramClient } from "../notifications/telegram";
-import { NOTICE_TYPES, NoticeType, Notices, withDefaults } from "../notifications/notices";
+import {
+  DEFAULT_MESSAGES,
+  MESSAGE_MAX_LENGTH,
+  NOTICE_TYPES,
+  NoticeType,
+  Notices,
+  messagesWithDefaults,
+  placeholdersFor,
+  withDefaults,
+} from "../notifications/notices";
 
 /**
  * Notifications are the platform's alone: its SMTP mails everyone, resellers' clients included,
@@ -86,6 +95,14 @@ export class NotificationInput {
   @ValidateIf((_, v) => v !== undefined)
   @IsObject()
   notices?: Partial<Record<NoticeType, { discord?: boolean; telegram?: boolean }>>;
+  @ApiProperty({
+    required: false,
+    description:
+      "The message Discord and Telegram post for each kind of notice, as { [kind]: text } with {placeholders}. An empty text restores the default; kinds left out keep theirs.",
+  })
+  @ValidateIf((_, v) => v !== undefined)
+  @IsObject()
+  messages?: Partial<Record<NoticeType, string>>;
 }
 type Telegram = {
   telegramEnabled: boolean;
@@ -102,6 +119,7 @@ export type NotificationConfig = Omit<
   | "telegramLocale"
   | "telegramToken"
   | "notices"
+  | "messages"
 > &
   Telegram & {
     smtpPassword: string;
@@ -110,6 +128,8 @@ export type NotificationConfig = Omit<
     emailSince: string;
     discordSince: string;
     notices: Notices;
+    /** Only the messages the administrator changed; the rest are the defaults. */
+    messages: Partial<Record<NoticeType, string>>;
   };
 type Stored = Omit<NotificationConfig, "smtpPassword" | "discordWebhook" | "telegramToken"> & {
   encryptedPassword: string | null;
@@ -178,6 +198,37 @@ function noticesFrom(input: NotificationInput["notices"], previous: Notices): No
   }
   return next;
 }
+/**
+ * The changed messages with the given ones over them. Only messages that differ from the default
+ * are kept, so an improved default reaches everyone who never changed theirs.
+ */
+function messagesFrom(
+  input: NotificationInput["messages"],
+  previous: Partial<Record<NoticeType, string>>,
+): Partial<Record<NoticeType, string>> {
+  const next = { ...previous };
+  for (const [type, text] of Object.entries(input ?? {})) {
+    if (!(NOTICE_TYPES as readonly string[]).includes(type) || typeof text !== "string") {
+      throw new BadRequestException({
+        code: "INVALID_MESSAGES",
+        message: "Write each message as text, by kind of notice",
+      });
+    }
+    const message = text.replace(/\r\n?/g, "\n").trim();
+    if (message.length > MESSAGE_MAX_LENGTH) {
+      throw new BadRequestException({
+        code: "MESSAGE_TOO_LONG",
+        message: `Keep each message within ${MESSAGE_MAX_LENGTH} characters`,
+      });
+    }
+    if (!message || message === DEFAULT_MESSAGES[type as NoticeType]) {
+      delete next[type as NoticeType];
+    } else {
+      next[type as NoticeType] = message;
+    }
+  }
+  return next;
+}
 @Injectable()
 export class NotificationSettings {
   private readonly box = new SecretBox();
@@ -212,6 +263,7 @@ export class NotificationSettings {
       ...saved,
       // Settings saved before notices could be chosen get what the channels heard then.
       notices: withDefaults(saved?.notices),
+      messages: saved?.messages ?? {},
     };
   }
   private async write(value: Stored) {
@@ -239,6 +291,9 @@ export class NotificationSettings {
       telegramBot,
       telegramChat: telegramChatId ? { title: telegramChatTitle ?? telegramChatId } : null,
       telegramLinkPending: Boolean(await this.infrastructure.redis.exists(CODE_KEY)),
+      messages: messagesWithDefaults(settings.messages),
+      defaultMessages: DEFAULT_MESSAGES,
+      placeholders: Object.fromEntries(NOTICE_TYPES.map((type) => [type, placeholdersFor(type)])),
     };
   }
   async configuration(): Promise<NotificationConfig> {
@@ -292,7 +347,8 @@ export class NotificationSettings {
         message: "Provide a password when changing the SMTP connection",
       });
     }
-    const { smtpPassword, discordWebhook, telegramToken, notices, ...publicValues } = input;
+    const { smtpPassword, discordWebhook, telegramToken, notices, messages, ...publicValues } =
+      input;
     let { encryptedTelegramToken, telegramBot } = previous;
     if (telegramToken !== undefined) {
       const token = telegramToken.trim();
@@ -325,6 +381,7 @@ export class NotificationSettings {
     await this.write({
       ...publicValues,
       notices: noticesFrom(notices, previous.notices),
+      messages: messagesFrom(messages, previous.messages),
       encryptedPassword,
       encryptedWebhook,
       emailSince: input.emailEnabled && !previous.emailEnabled ? now : previous.emailSince,

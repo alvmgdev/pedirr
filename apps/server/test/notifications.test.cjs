@@ -4,7 +4,13 @@ const nodemailer = require("nodemailer");
 const { EmailChannel, DiscordChannel, renderNotice } = require("../dist/notifications/channels");
 const { Notifications } = require("../dist/notifications/service");
 const { discordUrl } = require("../dist/settings/notifications");
-const { noticeType, withDefaults, NOTICE_TYPES } = require("../dist/notifications/notices");
+const {
+  noticeType,
+  withDefaults,
+  NOTICE_TYPES,
+  renderMessage,
+  DEFAULT_MESSAGES,
+} = require("../dist/notifications/notices");
 const originalFetch = global.fetch,
   originalTransport = nodemailer.createTransport;
 afterEach(() => {
@@ -25,7 +31,33 @@ const config = {
   discordSince: "2020-01-01",
   discordLocale: "es",
   notices: withDefaults(),
+  messages: {},
 };
+test("messages fill their placeholders as plain text", () => {
+  assert.equal(
+    renderMessage("New: {title} by {user}\n{comment}\n{link}", {
+      title: "UFC 334",
+      user: "fan@example.invalid",
+      link: "https://pedirr.example.invalid/requests/1",
+    }),
+    // A line holding only an empty placeholder goes away.
+    "New: UFC 334 by fan@example.invalid\nhttps://pedirr.example.invalid/requests/1",
+  );
+  // Unknown placeholders and markup stay as written; values are never read as placeholders.
+  assert.equal(
+    renderMessage("{title} {nope} <b>*x*</b>", { title: "{user} @everyone" }),
+    "{user} @everyone {nope} <b>*x*</b>",
+  );
+  // Every default only uses placeholders its kind offers.
+  for (const [kind, text] of Object.entries(DEFAULT_MESSAGES)) {
+    const allowed = kind.startsWith("issue.")
+      ? ["title", "status", "user", "environment", "link", "category", "comment"]
+      : ["title", "status", "user", "environment", "link"];
+    for (const [, name] of text.matchAll(/\{(\w+)\}/g)) {
+      assert.ok(allowed.includes(name), `${kind} uses {${name}}`);
+    }
+  }
+});
 test("each event is a kind of notice the channels can be told about", () => {
   assert.equal(noticeType("request.created", "PENDING"), "request.created");
   assert.equal(noticeType("request.created", "APPROVED"), "request.created");
@@ -133,7 +165,9 @@ test("successful deliveries are skipped on retry while failed recipients are ret
         id: "request",
         entity: { title: "Game" },
         scope: { kind: "event" },
-        subscribers: [{ user: { email: "user@example.invalid", locale: "es" } }],
+        subscribers: [
+          { user: { email: "user@example.invalid", locale: "es", tenant: { name: "Pedirr" } } },
+        ],
       }),
     },
     notificationDelivery: {
@@ -288,11 +322,23 @@ test("issue notices reach administrators when reported and the reporter when ans
     id: "issue",
     part: "Main Card",
     request: { entity: { title: "UFC 334" }, scope: { kind: "event" } },
-    reporter: { id: "user", email: "user@example.invalid", locale: "es", active: true },
+    category: "QUALITY",
+    description: "The audio is out of sync",
+    reporter: {
+      id: "user",
+      email: "user@example.invalid",
+      locale: "es",
+      active: true,
+      tenant: { name: "Fight Club TV" },
+    },
   };
   const db = {
     outboxEvent: { findUnique: async () => outbox },
     issue: { findUnique: async () => issue },
+    issueComment: {
+      findFirst: async ({ where }) =>
+        where.authorId === "admin" ? { body: "Fixed: the stream was replaced" } : null,
+    },
     user: {
       findMany: async ({ where }) =>
         [
@@ -361,6 +407,20 @@ test("issue notices reach administrators when reported and the reporter when ans
     }),
     ["discord", "user@example.invalid"],
   );
+  // Discord posts the default message with the comment; email keeps its own wording.
+  assert.equal(
+    sent.find((item) => item.name === "discord").message,
+    "New comment on the issue with UFC 334 · Main Card:\nFixed: the stream was replaced\nhttps://pedirr.example.invalid/issues/issue",
+  );
+  assert.equal(sent.find((item) => item.name === "email").message, undefined);
+  // A message of the administrator's own, in the channel's language for the placeholders.
+  config.messages = { "issue.created": "{category} · {user} ({environment}): {comment}" };
+  await run("issue.created", { issueId: "issue", actorId: "user" });
+  assert.equal(
+    sent.find((item) => item.name === "discord").message,
+    "Calidad de vídeo o audio · user@example.invalid (Fight Club TV): The audio is out of sync",
+  );
+  config.messages = {};
   // Reopening is its own kind, with its own wording.
   assert.deepEqual(
     await run("issue.updated", {

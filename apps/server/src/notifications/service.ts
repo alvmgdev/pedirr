@@ -3,9 +3,15 @@ import { createHash, randomUUID } from "node:crypto";
 import { Infrastructure } from "../infrastructure";
 import { NotificationSettings } from "../settings/notifications";
 import { PLATFORM_TENANT } from "../tenants";
-import { DiscordChannel, EmailChannel, NotificationChannel, renderNotice } from "./channels";
+import {
+  DiscordChannel,
+  EmailChannel,
+  NotificationChannel,
+  renderNotice,
+  statusLabel,
+} from "./channels";
 import { TelegramChannel } from "./telegram";
-import { noticeType } from "./notices";
+import { CATEGORY_LABELS, DEFAULT_MESSAGES, noticeType, renderMessage } from "./notices";
 import { errorCode } from "../jobs/fulfillment";
 import { required } from "../config";
 import { OutboxEvent } from "@prisma/client";
@@ -18,7 +24,13 @@ type NoticeTarget = {
   /** Where it opens, after the environment's address prefix. */
   path: string;
   users: Recipient[];
+  /** What a channel message's placeholders are filled with, besides status and link. */
+  values: { user: string; environment: string; category?: string; comment?: string };
 };
+/** Long comments are cut short in channel messages. */
+const COMMENT_LENGTH = 500;
+const clip = (text: string) =>
+  text.length > COMMENT_LENGTH ? text.slice(0, COMMENT_LENGTH - 1).trimEnd() + "…" : text;
 /** Accounts read without their environment (older callers) belong to the platform. */
 const recipient = (user: { email: string; locale: string; tenantId?: string }): Recipient => ({
   email: user.email,
@@ -50,7 +62,7 @@ export class Notifications {
     if (!notice) {
       return;
     }
-    const { title, status, path, users } = notice;
+    const { title, status, path, users, values } = notice;
     // The platform's settings deliver everything. Each person's link opens at their own
     // environment's address; the channels link to the platform's.
     const prefixes = await this.prefixes([...new Set(users.map((user) => user.tenantId))]);
@@ -147,12 +159,21 @@ export class Notifications {
           data: { status: "sending", attempts: { increment: 1 }, lastError: null },
         });
         const channel = { email: this.email, discord: this.discord, telegram: this.telegram };
-        await channel[target.channel].send(
-          config,
-          target.recipient,
-          renderNotice(target.locale, title, status, origin + prefixes.get(target.tenantId) + path),
-          record.id,
-        );
+        const link = origin + prefixes.get(target.tenantId) + path;
+        const rendered = renderNotice(target.locale, title, status, link);
+        // Discord and Telegram post the administrator's message for this kind of notice.
+        if (kind && target.channel !== "email") {
+          rendered.message = renderMessage(config.messages[kind] ?? DEFAULT_MESSAGES[kind], {
+            ...values,
+            category: values.category
+              ? (CATEGORY_LABELS[target.locale] ?? CATEGORY_LABELS.en)[values.category]
+              : undefined,
+            title,
+            status: statusLabel(target.locale, status),
+            link,
+          });
+        }
+        await channel[target.channel].send(config, target.recipient, rendered, record.id);
         await db.notificationDelivery.update({
           where: { id: record.id },
           data: { status: "sent", lastError: null },
@@ -191,7 +212,17 @@ export class Notifications {
             user: { active: true },
             ...(Array.isArray(payload.userIds) ? { userId: { in: payload.userIds } } : {}),
           },
-          include: { user: { select: { email: true, locale: true, tenantId: true } } },
+          include: {
+            user: {
+              select: {
+                email: true,
+                locale: true,
+                tenantId: true,
+                tenant: { select: { name: true } },
+              },
+            },
+          },
+          orderBy: { createdAt: "asc" },
         },
       },
     });
@@ -199,6 +230,8 @@ export class Notifications {
       return undefined;
     }
     const users = request.subscribers.map((subscription) => recipient(subscription.user));
+    // Who asked: the one who just did for a new request, else the first of those it concerns.
+    const asker = request.subscribers[0]?.user;
     if (event.type === "request.created") {
       users.push(...(await this.admins()));
     }
@@ -207,6 +240,7 @@ export class Notifications {
       status: payload.status,
       path: `/requests/${request.id}`,
       users,
+      values: { user: asker?.email ?? "", environment: asker?.tenant.name ?? "" },
     };
   }
   private async issueNotice(event: OutboxEvent): Promise<NoticeTarget | undefined> {
@@ -221,7 +255,14 @@ export class Notifications {
       include: {
         request: { include: { entity: true } },
         reporter: {
-          select: { id: true, email: true, locale: true, active: true, tenantId: true },
+          select: {
+            id: true,
+            email: true,
+            locale: true,
+            active: true,
+            tenantId: true,
+            tenant: { select: { name: true } },
+          },
         },
       },
     });
@@ -247,6 +288,27 @@ export class Notifications {
             : (payload.status ?? "COMMENT"),
       path: `/issues/${issue.id}`,
       users,
+      values: {
+        user: issue.reporter.email,
+        environment: issue.reporter.tenant.name,
+        category: issue.category,
+        // A new issue's description, else what this update's author wrote with it.
+        comment: clip(
+          event.type === "issue.created"
+            ? issue.description
+            : ((
+                await this.infrastructure.db.issueComment.findFirst({
+                  where: {
+                    issueId: issue.id,
+                    authorId: payload.actorId,
+                    createdAt: { lte: event.createdAt },
+                  },
+                  orderBy: { createdAt: "desc" },
+                  select: { body: true },
+                })
+              )?.body ?? ""),
+        ),
+      },
     };
   }
   /** Platform administrators, who approve requests and answer issues from every environment. */

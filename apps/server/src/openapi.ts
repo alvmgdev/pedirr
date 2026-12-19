@@ -450,6 +450,18 @@ const schemas: Record<string, SchemaObject> = {
       ),
       description: "Which kinds of notice the Discord channel and the Telegram chat get.",
     },
+    messages: {
+      ...object(Object.fromEntries(NOTICE_TYPES.map((type) => [type, string]))),
+      description: "The message each kind of notice posts to Discord and Telegram.",
+    },
+    defaultMessages: {
+      ...object(Object.fromEntries(NOTICE_TYPES.map((type) => [type, string]))),
+      description: "Each kind's default message, which an empty message restores.",
+    },
+    placeholders: {
+      ...object(Object.fromEntries(NOTICE_TYPES.map((type) => [type, array(string)]))),
+      description: "The {placeholders} each kind's message can use.",
+    },
   }),
   NotificationDelivery: object({
     id: uuid,
