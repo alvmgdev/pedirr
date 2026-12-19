@@ -111,6 +111,7 @@ test("users see what is left of their weekly limit", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(page.getByText(/last 7 days, not since Monday/)).toBeHidden();
   // Hovering opens it; a click then keeps it open, and a second click closes it.
+  await page.mouse.move(0, 0);
   await info.hover();
   await expect(page.getByText(/last 7 days, not since Monday/)).toBeVisible();
   await info.click();
