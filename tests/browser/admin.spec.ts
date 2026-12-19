@@ -1,4 +1,24 @@
 import { test, expect } from "@playwright/test";
+
+/** What the channels get by default: requests and new issues. */
+const notices = Object.fromEntries(
+  [
+    "request.created",
+    "request.approved",
+    "request.rejected",
+    "request.downloading",
+    "request.available",
+    "issue.created",
+    "issue.comment",
+    "issue.in_progress",
+    "issue.resolved",
+    "issue.closed",
+    "issue.reopened",
+  ].map((kind) => {
+    const on = kind.startsWith("request.") || kind === "issue.created";
+    return [kind, { discord: on, telegram: on }];
+  }),
+);
 const admin = {
   id: "admin-1",
   email: "admin@example.invalid",
@@ -141,6 +161,7 @@ test("notification form preserves saved secrets when fields are left blank", asy
     discordLocale: "en",
     hasSmtpPassword: true,
     hasDiscordWebhook: true,
+    notices,
   };
   let saved = false;
   await page.route("**/api/v1/**", async (route) => {
@@ -160,6 +181,10 @@ test("notification form preserves saved secrets when fields are left blank", asy
         expect(input.emailEnabled).toBe(true);
         expect(input.discordEnabled).toBe(true);
         expect(input.smtpPort).toBe(587);
+        // Every kind is sent, with the comment switched on for Telegram only.
+        expect(Object.keys(input.notices)).toHaveLength(11);
+        expect(input.notices["issue.comment"]).toEqual({ discord: false, telegram: true });
+        expect(input.notices["request.available"]).toEqual({ discord: true, telegram: true });
         saved = true;
       }
       body = settings;
@@ -171,6 +196,10 @@ test("notification form preserves saved secrets when fields are left blank", asy
   // Each channel has its own tab; the form keeps what every tab holds.
   await page.getByRole("tab", { name: /Discord/ }).click();
   await page.getByLabel("Enable Discord notifications").check();
+  const choices = page.getByRole("region", { name: "What Discord and Telegram get" });
+  await expect(choices.getByLabel("New request on Discord")).toBeChecked();
+  await expect(choices.getByLabel("New comment on an issue on Telegram")).not.toBeChecked();
+  await choices.getByLabel("New comment on an issue on Telegram").click();
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("Changes saved", { exact: true })).toBeVisible();
   expect(saved).toBe(true);
@@ -190,6 +219,7 @@ test("the platform sets its Telegram bot with a token that is never shown again"
     discordLocale: "en",
     hasSmtpPassword: false,
     hasDiscordWebhook: false,
+    notices,
     telegramEnabled: false,
     telegramLocale: "en",
     telegramBot: null as string | null,
@@ -242,6 +272,7 @@ test("the platform links its Telegram group by posting a one-time code", async (
     discordLocale: "en",
     hasSmtpPassword: false,
     hasDiscordWebhook: false,
+    notices,
     telegramEnabled: false,
     telegramLocale: "en",
     telegramBot: "PedirrAvisosBot",
