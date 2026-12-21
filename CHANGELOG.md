@@ -2,6 +2,10 @@
 
 All notable changes are recorded here. Versions follow [Semantic Versioning](https://semver.org/); while the major version is 0, minor releases may include breaking changes.
 
+## Unreleased
+
+- Search answers in about two seconds at most, also when Hub is slow. Leagues, teams and events are looked up first in Pedirr's own copy of Hub's leagues and schedule, now for everyone, administrators included; Hub's results are added when it answers within two seconds, and otherwise the page asks again a few times to add them as they arrive.
+
 ## 2.5.0 - 2026-12-19
 
 - Notifications are now the platform administrator's alone. Resellers no longer have a Notifications tab or their own email, Discord and Telegram settings; what they had saved is deleted, along with its encrypted secrets and linked Telegram chat. Their clients still get every email they got before, now sent through the platform's SMTP, with links to their reseller's address. The platform's Discord channel and Telegram chat hear about every environment, and its delivery log shows every delivery. The `/api/v1/reseller/notifications` routes are removed.
