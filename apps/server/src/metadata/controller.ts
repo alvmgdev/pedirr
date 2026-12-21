@@ -15,12 +15,15 @@ import {
 } from "class-validator";
 import { AuthRequest, AuthService } from "../auth";
 import { Infrastructure } from "../infrastructure";
-import { LeagueSearch, MetadataProvider } from "./provider";
-import { CatalogAccess } from "./access";
+import { LeagueSearch, MetadataProvider, MetadataSearch } from "./provider";
+import { CatalogAccess, PlanScope } from "./access";
 import { Schedule } from "./schedule";
 import { planNotAllowed } from "../plans";
 import { requestsVisibleTo } from "../requests/visibility";
 
+/** How long a search waits for Hub before answering with what Pedirr has locally. */
+const HUB_SEARCH_WAIT_MS = 2000;
+type SearchResult = MetadataSearch["results"][number];
 export class CatalogPage {
   @ApiProperty({ required: false, default: 1 })
   @Type(() => Number)
@@ -90,28 +93,52 @@ export class CatalogController {
   }
   @Get("search") async search(@Query() query: SearchQuery, @Req() req: AuthRequest) {
     await this.limit(req);
+    const started = Date.now();
     const scope = await this.access.scope(req.viewer!);
-    if (!scope) {
-      return this.metadata.search(query.q);
-    }
-    // Hub's main search does not say which league a result belongs to, so users on a plan
-    // search the league index, the local schedule, and Hub's league-aware search over the whole
-    // catalog, keeping what their plan includes. Hub being busy only loses the last part.
-    const [leagues, allowed, remote] = await Promise.all([
+    // Hub is asked at once but never waited for long: its answers often take seconds. What it
+    // returns late is cached by the provider, so asking again (as the page does) finds it.
+    const hub = this.hubSearch(scope, query.q);
+    const allowed = scope ? await this.access.leagueIds(scope) : null;
+    const [leagues, local] = await Promise.all([
       this.access.searchLeagues(scope, query.q),
-      this.access.leagueIds(scope),
-      this.searchWithLeagues(query.q),
-    ]);
-    const [local, fromHub] = await Promise.all([
       this.schedule.search(allowed, query.q),
-      this.access.withinPlan(scope, remote),
     ]);
-    const seen = new Set(local.map((item) => item.id));
-    const extra = [...fromHub.teams, ...fromHub.events]
-      .filter((item) => !seen.has(item.id))
-      .map((item) => ({ ...item, entityType: item.entityType as "team" | "event" }));
-    const results = [...leagues.results, ...local, ...extra];
-    return { query: query.q, total: results.length, results };
+    const remote = await Promise.race([
+      hub,
+      new Promise<undefined>((resolve) => {
+        const wait = Math.max(0, HUB_SEARCH_WAIT_MS - (Date.now() - started));
+        setTimeout(() => resolve(undefined), wait).unref();
+      }),
+    ]);
+    const results = [...leagues.results, ...local];
+    const seen = new Set(results.map((item) => item.id));
+    for (const item of remote ?? []) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        results.push(item);
+      }
+    }
+    // `partial`: Hub had not answered yet, so asking again in a moment may find more.
+    return { query: query.q, total: results.length, results, partial: remote === undefined };
+  }
+  /**
+   * Hub's part of a search. Without a plan its main search; on a plan its league-aware search
+   * (the main one does not say which league a result belongs to), kept to the plan. Never fails:
+   * Hub being busy or down only loses its part.
+   */
+  private async hubSearch(scope: PlanScope | null, query: string): Promise<SearchResult[]> {
+    try {
+      if (!scope) {
+        return (await this.metadata.search(query)).results;
+      }
+      const found = await this.access.withinPlan(scope, await this.searchWithLeagues(query));
+      return [...found.teams, ...found.events].map((item) => ({
+        ...item,
+        entityType: item.entityType as "team" | "event",
+      }));
+    } catch {
+      return [];
+    }
   }
   private async searchWithLeagues(query: string): Promise<LeagueSearch> {
     try {

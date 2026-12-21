@@ -70,8 +70,11 @@ export class Schedule {
       ? this.localUpcoming(leagues, page, now)
       : this.hubUpcoming(leagues, page, now);
   }
-  /** Teams and events of the given leagues found in the copy; none until it is ready. */
-  async search(leagues: Set<string>, query: string): Promise<Result[]> {
+  /**
+   * Teams and events of the given leagues (every league with null) found in the copy; none until
+   * it is ready.
+   */
+  async search(leagues: Set<string> | null, query: string): Promise<Result[]> {
     if (!(await this.ready())) {
       return [];
     }
@@ -161,7 +164,7 @@ export class Schedule {
     }
     throw new Error("Unreachable upcoming pagination");
   }
-  private async searchEvents(leagues: Set<string>, query: string): Promise<Result[]> {
+  private async searchEvents(leagues: Set<string> | null, query: string): Promise<Result[]> {
     const rows = await this.infrastructure.db.hubEvent.findMany({
       where: { ...this.where(leagues), name: { contains: query, mode: "insensitive" } },
       select: { item: true },
@@ -170,7 +173,7 @@ export class Schedule {
     });
     return rows.map((row) => ({ ...(row.item as MetadataItem), entityType: "event" as const }));
   }
-  private async searchTeams(leagues: Set<string>, query: string): Promise<Result[]> {
+  private async searchTeams(leagues: Set<string> | null, query: string): Promise<Result[]> {
     const name = { contains: query, mode: "insensitive" as const };
     const rows = await this.infrastructure.db.hubEvent.findMany({
       where: {
