@@ -38,7 +38,11 @@ export function Discover({ user }: { user: User }) {
   const catalog = useQuery({
     enabled: !schedule,
     queryKey: ["catalog", path],
-    queryFn: () => api<Page & { results?: Item[] }>(path),
+    queryFn: () => api<Page & { results?: Item[]; partial?: boolean }>(path),
+    // A search answers from Pedirr's own copy first; while Hub's part is still on its way, ask
+    // again a few times to add it.
+    refetchInterval: (query) =>
+      query.state.data?.partial && query.state.dataUpdateCount < 4 ? 2500 : false,
   });
   const upcoming = useInfiniteQuery({
     queryKey: ["upcoming"],

@@ -57,11 +57,13 @@ async function main() {
         }
         return league;
       },
-      search: async (q) => ({
-        query: q,
-        total: 1,
-        results: [{ id: "x", name: q, entityType: "team" }],
-      }),
+      search: async (q) => {
+        // A slow Hub: answers after the search has stopped waiting for it.
+        if (q === "slowpoke") {
+          await new Promise((resolve) => setTimeout(resolve, 2600));
+        }
+        return { query: q, total: 1, results: [{ id: "x", name: q, entityType: "team" }] };
+      },
       seasons: async () => ({ items: [], total: 0, page: 1, pageSize: 50, totalPages: 0 }),
       // Season and event IDs start with their league: "league-nba-2026".
       season: async (id) => ({ id, name: id, leagueId: leagueOf(id) }),
@@ -279,13 +281,27 @@ async function main() {
     );
     // Hub being busy only loses those results.
     assert.deepEqual((await controller.search({ q: "boom" }, as(fighter))).results, []);
-    // Without a restrictive plan, and for administrators, Hub answers as before.
+    // Without a restrictive plan, and for administrators, the league index answers first (every
+    // league) and Hub's main search adds the rest.
     for (const viewer of [free, admin]) {
-      assert.equal(
-        (await controller.search({ q: "ba" }, as(viewer))).results[0].entityType,
-        "team",
+      const found = await controller.search({ q: "ba" }, as(viewer));
+      assert.deepEqual(
+        found.results.map((item) => [item.entityType, item.name]),
+        [
+          ["league", "NBA"],
+          ["league", "WNBA"],
+          ["team", "ba"],
+        ],
       );
+      assert.equal(found.partial, false);
     }
+    // A slow Hub is not waited for: the local results come back within about two seconds, marked
+    // partial, and Hub's answer is not lost to whoever asks again.
+    const before = Date.now();
+    const quick = await controller.search({ q: "slowpoke" }, as(admin));
+    const waited = Date.now() - before;
+    assert.ok(waited >= 1900 && waited < 2500, `waited ${waited} ms`);
+    assert.deepEqual([quick.results, quick.partial], [[], true]);
 
     // Single leagues, seasons and events outside the plan say so.
     assert.equal((await controller.league({ id: "lg-1" }, as(fighter))).name, "UFC");
@@ -369,9 +385,12 @@ async function main() {
 
     // "Every sport" plans restrict nothing.
     await db.plan.update({ where: { id: plan.id }, data: { allContent: true } });
-    assert.equal((await controller.search({ q: "ba" }, as(fighter))).results[0].entityType, "team");
+    assert.deepEqual(
+      (await controller.search({ q: "ba" }, as(fighter))).results.map((item) => item.name),
+      ["NBA", "WNBA", "ba"],
+    );
     console.log(
-      "Catalog integration passed: paged league index with lock and cleanup, plan-limited search (league index and Hub's league-aware search) and league list, refusals for leagues, seasons and events outside the plan, Hub fallback for unindexed leagues, filtered team events, schedule and popular leagues, unrestricted viewers.",
+      "Catalog integration passed: paged league index with lock and cleanup, local-first search that waits for Hub at most two seconds, plan-limited search (league index and Hub's league-aware search) and league list, refusals for leagues, seasons and events outside the plan, Hub fallback for unindexed leagues, filtered team events, schedule and popular leagues, unrestricted viewers.",
     );
   } finally {
     await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);

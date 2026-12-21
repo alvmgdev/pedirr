@@ -115,7 +115,8 @@ export class CatalogAccess {
     return { events, teams };
   }
   /** Leagues of the plan whose name matches, shaped like Hub search results. */
-  async searchLeagues(scope: PlanScope, query: string): Promise<MetadataSearch> {
+  /** Leagues of the index whose name (or short ID) matches; every league without a plan. */
+  async searchLeagues(scope: PlanScope | null, query: string): Promise<MetadataSearch> {
     const rows = await this.infrastructure.db.hubLeague.findMany({
       where: {
         AND: [
@@ -159,7 +160,10 @@ export class CatalogAccess {
       totalPages: Math.ceil(total / LEAGUE_PAGE_SIZE),
     };
   }
-  private where(scope: PlanScope) {
+  private where(scope: PlanScope | null) {
+    if (!scope) {
+      return {};
+    }
     return {
       OR: [{ id: { in: [...scope.leagues] } }, { sportId: { in: [...scope.sports] } }],
     };
