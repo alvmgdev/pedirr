@@ -722,6 +722,15 @@ main {
   background: var(--accent);
   color: var(--on-accent);
 }
+.tab-count {
+  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+.search-more {
+  min-height: 44px;
+  margin-top: 16px;
+}
 .load-more {
   margin-block: 24px 8px;
 }

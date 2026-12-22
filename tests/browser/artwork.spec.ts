@@ -74,11 +74,11 @@ test("catalog artwork uses borderless logos and a neutral missing-image icon", a
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: "test-results/artwork-mobile.png", fullPage: true });
   const filters = page.getByRole("navigation", { name: "Filter returned results" });
-  await filters.getByRole("button", { name: "Teams", exact: true }).click();
+  await filters.getByRole("button", { name: /^Teams/ }).click();
   await expect(page.locator(".fixture")).toHaveCount(1);
   await expect(page.getByRole("heading", { name: "Athletic Club" })).toBeVisible();
-  await expect(page.getByRole("textbox")).toHaveValue("sport");
-  await filters.getByRole("button", { name: "All", exact: true }).click();
+  await expect(page.getByRole("searchbox")).toHaveValue("sport");
+  await filters.getByRole("button", { name: /^All/ }).click();
   await expect(page.locator(".fixture")).toHaveCount(4);
 });
 
