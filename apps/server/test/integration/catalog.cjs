@@ -253,7 +253,7 @@ async function main() {
     const as = (viewer) => ({ viewer });
 
     // Search and the league list come from the index, limited to the plan and paginated there.
-    const found = await controller.search({ q: "ba" }, as(fighter));
+    const found = await controller.search({ q: "nba" }, as(fighter));
     assert.deepEqual(
       found.results.map((item) => [item.entityType, item.name]),
       [["league", "NBA"]],
@@ -290,13 +290,13 @@ async function main() {
     // Without a restrictive plan, and for administrators, the league index answers first (every
     // league) and Hub's main search adds the rest.
     for (const viewer of [free, admin]) {
-      const found = await controller.search({ q: "ba" }, as(viewer));
+      const found = await controller.search({ q: "nba" }, as(viewer));
       assert.deepEqual(
         found.results.map((item) => [item.entityType, item.name]),
         [
           ["league", "NBA"],
           ["league", "WNBA"],
-          ["team", "ba"],
+          ["team", "nba"],
         ],
       );
       assert.equal(found.partial, false);
@@ -392,8 +392,8 @@ async function main() {
     // "Every sport" plans restrict nothing.
     await db.plan.update({ where: { id: plan.id }, data: { allContent: true } });
     assert.deepEqual(
-      (await controller.search({ q: "ba" }, as(fighter))).results.map((item) => item.name),
-      ["NBA", "WNBA", "ba"],
+      (await controller.search({ q: "nba" }, as(fighter))).results.map((item) => item.name),
+      ["NBA", "WNBA", "nba"],
     );
     console.log(
       "Catalog integration passed: paged league index with lock and cleanup, local-first search that waits for Hub at most two seconds, plan-limited search (league index and Hub's league-aware search) and league list, refusals for leagues, seasons and events outside the plan, Hub fallback for unindexed leagues, filtered team events, schedule and popular leagues, unrestricted viewers.",

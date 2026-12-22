@@ -1,6 +1,9 @@
 import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { Infrastructure } from "../infrastructure";
+import { teamItem } from "./copy";
+import { likeness, matches, phrase, similarly } from "./query";
+import { searchKey } from "./text";
 import { MetadataItem, MetadataPage, MetadataProvider, MetadataSearch } from "./provider";
 
 export const DAY = 86400000;
@@ -13,7 +16,7 @@ const MAX_AGE = WEEK;
 /** The setting recording the last complete copy of the schedule, which makes it usable. */
 export const SCHEDULE_SETTING = "index.schedule";
 export const SCHEDULE_PAGE_SIZE = 60;
-const SEARCH_LIMIT = 20;
+const SEARCH_LIMIT = 30;
 const ORDER = [
   { scheduledStart: "asc" },
   { id: "asc" },
@@ -43,16 +46,22 @@ export function daySlices(from: string, to: string, size = HUB_RANGE_DAYS) {
   return slices;
 }
 
-/** When the last complete copy finished, if any. */
-export async function scheduleCompletedAt(infrastructure: Infrastructure) {
+/** The last complete copy, if any: when it finished and the days it covers. */
+export async function scheduleCopy(infrastructure: Infrastructure) {
   const setting = await infrastructure.db.setting.findUnique({ where: { key: SCHEDULE_SETTING } });
-  const value = setting?.value as { completedAt?: unknown } | undefined;
-  return typeof value?.completedAt === "string" ? Date.parse(value.completedAt) : undefined;
+  const value = setting?.value as Record<string, unknown> | undefined;
+  return typeof value?.completedAt === "string"
+    ? {
+        completedAt: Date.parse(value.completedAt),
+        pastDays: value.pastDays,
+        futureDays: value.futureDays,
+      }
+    : undefined;
 }
 
 /**
  * The schedule of the next seven days and plan search of events and teams. Both come from the
- * local copy of Hub's events (7 days back to 14 ahead), where they are paged and filtered by
+ * local copy of Hub's events, where they are paged and filtered by
  * league in one query; until a complete, recent copy exists, the schedule comes from Hub.
  * `leagues` null means every league.
  */
@@ -64,8 +73,8 @@ export class Schedule {
   ) {}
   /** Whether a complete copy finished recently enough to be used. */
   async ready(now = Date.now()) {
-    const at = await scheduleCompletedAt(this.infrastructure);
-    return at !== undefined && now - at <= MAX_AGE;
+    const copy = await scheduleCopy(this.infrastructure);
+    return copy !== undefined && now - copy.completedAt <= MAX_AGE;
   }
   /** Events starting in the next seven days, soonest first. */
   async upcoming(leagues: Set<string> | null, page: number, now = Date.now()) {
@@ -74,16 +83,17 @@ export class Schedule {
       : this.hubUpcoming(leagues, page, now);
   }
   /**
-   * Teams and events of the given leagues (every league with null) found in the copy; none until
-   * it is ready.
+   * Teams and events found in the local copy, among the given leagues (every league with null).
+   * `similar` looks for names that resemble the query instead of holding its words.
    */
-  async search(leagues: Set<string> | null, query: string): Promise<Result[]> {
-    if (!(await this.ready())) {
+  async search(leagues: Set<string> | null, query: string, similar = false): Promise<Result[]> {
+    const key = searchKey(query);
+    if (!key) {
       return [];
     }
     const [teams, events] = await Promise.all([
-      this.searchTeams(leagues, query),
-      this.searchEvents(leagues, query),
+      this.searchTeams(leagues, key, similar),
+      this.searchEvents(leagues, key, similar),
     ]);
     return [...teams, ...events];
   }
@@ -167,49 +177,53 @@ export class Schedule {
     }
     throw new Error("Unreachable upcoming pagination");
   }
-  private async searchEvents(leagues: Set<string> | null, query: string): Promise<Result[]> {
-    const rows = await this.infrastructure.db.hubEvent.findMany({
-      where: { ...this.where(leagues), name: { contains: query, mode: "insensitive" } },
-      select: { item: true },
-      orderBy: ORDER,
-      take: SEARCH_LIMIT,
+  private searchEvents(leagues: Set<string> | null, key: string, similar: boolean) {
+    return similarly(this.infrastructure.db, similar, async (tx) => {
+      const rows = await tx.$queryRaw<{ item: MetadataItem }[]>`
+        SELECT e."item" FROM "HubEvent" e
+        WHERE e."isActive" AND e."status" IS DISTINCT FROM 'cancelled'
+          AND ${matches(Prisma.sql`e."searchText"`, key, similar)}
+          ${leagues ? Prisma.sql`AND e."leagueId" = ANY(${[...leagues]})` : Prisma.empty}
+        ORDER BY ${similar ? likeness(Prisma.sql`e."searchText"`, key) : phrase(Prisma.sql`e."searchText"`, key)},
+          -- What is on or still to come first, soonest first; then the past, latest first.
+          COALESCE(e."scheduledStart" < now() - interval '4 hours', true),
+          abs(extract(epoch FROM e."scheduledStart" - now())), e."id"
+        LIMIT ${SEARCH_LIMIT}`;
+      return rows.map((row) => ({ ...row.item, entityType: "event" as const }));
     });
-    return rows.map((row) => ({ ...(row.item as MetadataItem), entityType: "event" as const }));
   }
-  private async searchTeams(leagues: Set<string> | null, query: string): Promise<Result[]> {
-    const name = { contains: query, mode: "insensitive" as const };
-    const rows = await this.infrastructure.db.hubEvent.findMany({
-      where: {
-        AND: [this.where(leagues), { OR: [{ homeTeamName: name }, { awayTeamName: name }] }],
-      },
-      select: {
-        homeTeamId: true,
-        homeTeamName: true,
-        homeTeamBadgeUrl: true,
-        awayTeamId: true,
-        awayTeamName: true,
-        awayTeamBadgeUrl: true,
-      },
-      orderBy: ORDER,
-      take: 200,
+  /**
+   * A team belongs to a plan through its own league or by playing in one of the plan's leagues:
+   * Hub gives each team a single league, so a cup would otherwise have no teams.
+   */
+  private searchTeams(leagues: Set<string> | null, key: string, similar: boolean) {
+    const plays = (condition: Prisma.Sql) => Prisma.sql`(
+      EXISTS (SELECT 1 FROM "HubEvent" e WHERE e."homeTeamId" = t."id" ${condition})
+      OR EXISTS (SELECT 1 FROM "HubEvent" e WHERE e."awayTeamId" = t."id" ${condition}))`;
+    const ids = leagues && [...leagues];
+    return similarly(this.infrastructure.db, similar, async (tx) => {
+      const rows = await tx.$queryRaw<Parameters<typeof teamItem>[0][]>`
+        SELECT t."id", t."shortId", t."name", t."leagueName", t."sportName", t."country",
+          t."logoUrl"
+        FROM "HubTeam" t
+        WHERE ${matches(Prisma.sql`t."searchText"`, key, similar)}
+          ${
+            ids
+              ? Prisma.sql`AND (EXISTS (
+                  SELECT 1 FROM "HubLeague" l
+                  WHERE l."name" = t."leagueName" AND l."id" = ANY(${ids})
+                    AND (l."sportName" IS NULL OR t."sportName" IS NULL
+                      OR l."sportName" = t."sportName"))
+                OR ${plays(Prisma.sql`AND e."leagueId" = ANY(${ids})`)})`
+              : Prisma.empty
+          }
+        ORDER BY ${similar ? likeness(Prisma.sql`t."searchText"`, key) : phrase(Prisma.sql`t."searchText"`, key)},
+          -- The teams that play most around now before youth sides and those that no longer play.
+          (SELECT count(*) FROM "HubEvent" e WHERE e."homeTeamId" = t."id")
+            + (SELECT count(*) FROM "HubEvent" e WHERE e."awayTeamId" = t."id") DESC,
+          length(t."name"), t."name", t."id"
+        LIMIT ${SEARCH_LIMIT}`;
+      return rows.map((row) => ({ ...teamItem(row), entityType: "team" as const }));
     });
-    const teams = new Map<string, Result>();
-    const needle = query.toLocaleLowerCase();
-    for (const row of rows) {
-      for (const [id, team, badge] of [
-        [row.homeTeamId, row.homeTeamName, row.homeTeamBadgeUrl],
-        [row.awayTeamId, row.awayTeamName, row.awayTeamBadgeUrl],
-      ]) {
-        if (id && team && !teams.has(id) && team.toLocaleLowerCase().includes(needle)) {
-          teams.set(id, {
-            id,
-            name: team,
-            entityType: "team",
-            ...(badge ? { imageUrl: badge, logoUrl: badge } : {}),
-          });
-        }
-      }
-    }
-    return [...teams.values()].slice(0, SEARCH_LIMIT);
   }
 }

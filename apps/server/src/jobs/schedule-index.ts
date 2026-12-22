@@ -1,14 +1,10 @@
+import { copyWindow } from "../config";
+import { searchText } from "../metadata/text";
 import { Queue } from "bullmq";
 import { Prisma } from "@prisma/client";
 import { Infrastructure } from "../infrastructure";
 import { MetadataProvider } from "../metadata/provider";
-import {
-  DAY,
-  daySlices,
-  isoDay,
-  SCHEDULE_SETTING,
-  scheduleCompletedAt,
-} from "../metadata/schedule";
+import { DAY, daySlices, isoDay, SCHEDULE_SETTING, scheduleCopy } from "../metadata/schedule";
 import { INDEX_CHECK_EVERY_MS, PagedJob, pagedSync, text } from "./paged-sync";
 
 export const SCHEDULE_INDEX_JOB = "schedule-index";
@@ -19,7 +15,7 @@ export const SCHEDULE_INDEX_JOB = "schedule-index";
  * a copy that failed is retried within the hour.
  */
 export const SCHEDULE_WINDOWS = {
-  full: { pastDays: 7, futureDays: 14, everyMs: INDEX_CHECK_EVERY_MS, maxAgeMs: DAY, whole: true },
+  full: { ...copyWindow(), everyMs: INDEX_CHECK_EVERY_MS, maxAgeMs: DAY, whole: true },
   near: { pastDays: 0, futureDays: 1, everyMs: 3600000, maxAgeMs: 0, whole: false },
 } as const;
 type ScheduleJob = PagedJob & { window: keyof typeof SCHEDULE_WINDOWS };
@@ -29,8 +25,15 @@ const date = (value: unknown) =>
 
 /** Whether the whole window should be copied now: never done, or not in the last day. */
 export async function scheduleIndexStale(infrastructure: Infrastructure, now = Date.now()) {
-  const at = await scheduleCompletedAt(infrastructure);
-  return at === undefined || now - at > SCHEDULE_WINDOWS.full.maxAgeMs;
+  const copy = await scheduleCopy(infrastructure);
+  const { pastDays, futureDays, maxAgeMs } = SCHEDULE_WINDOWS.full;
+  return (
+    !copy ||
+    now - copy.completedAt > maxAgeMs ||
+    // The window was changed, or copied by a version that did not record it.
+    copy.pastDays !== pastDays ||
+    copy.futureDays !== futureDays
+  );
 }
 
 /**
@@ -76,6 +79,12 @@ export function indexSchedule(
           status: text(event.status),
           isActive: event.isActive !== false,
           item: event as Prisma.InputJsonValue,
+          searchText: searchText(
+            event.name,
+            event.homeTeamName,
+            event.awayTeamName,
+            event.leagueName,
+          ),
           syncedAt,
         };
         return db.hubEvent.upsert({
@@ -89,7 +98,11 @@ export function indexSchedule(
           return {};
         }
         const removed = await db.hubEvent.deleteMany({ where: { syncedAt: { lt: startedAt } } });
-        const value = { completedAt: new Date(at).toISOString() };
+        const value = {
+          completedAt: new Date(at).toISOString(),
+          pastDays: window.pastDays,
+          futureDays: window.futureDays,
+        };
         await db.setting.upsert({
           where: { key: SCHEDULE_SETTING },
           create: { key: SCHEDULE_SETTING, value },

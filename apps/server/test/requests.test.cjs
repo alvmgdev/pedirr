@@ -1,9 +1,14 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { RequestsService } = require("../dist/requests/service");
+/** No local copy, so the catalog is read from Hub. */
+const noCopy = {
+  hubEvent: { findUnique: async () => null },
+  hubLeague: { findFirst: async () => null },
+};
 test("an event without a league cannot create an unscoped request", async () => {
   const service = new RequestsService(
-    { db: { $transaction: () => assert.fail("Must not write") } },
+    { db: { ...noCopy, $transaction: () => assert.fail("Must not write") } },
     {
       event: async () => ({ id: "event", name: "Incomplete metadata" }),
     },
@@ -15,7 +20,7 @@ test("an event without a league cannot create an unscoped request", async () => 
 });
 test("an inactive season cannot silently expand to the whole league", async () => {
   const service = new RequestsService(
-    { db: { $transaction: () => assert.fail("Must not write") } },
+    { db: { ...noCopy, $transaction: () => assert.fail("Must not write") } },
     {
       season: async () => ({ id: "season", name: "Season", leagueId: "league", isActive: false }),
     },
@@ -27,7 +32,7 @@ test("an inactive season cannot silently expand to the whole league", async () =
 });
 test("users cannot request whole seasons", async () => {
   const service = new RequestsService(
-    { db: { $transaction: () => assert.fail("Must not write") } },
+    { db: { ...noCopy, $transaction: () => assert.fail("Must not write") } },
     { season: () => assert.fail("Must not query metadata") },
   );
   await assert.rejects(
@@ -39,7 +44,7 @@ test("users cannot request whole seasons", async () => {
 test("platform and reseller administrators pass the season permission check", async () => {
   for (const viewer of [{ role: "ADMIN" }, { role: "RESELLER" }]) {
     const service = new RequestsService(
-      { db: { $transaction: () => assert.fail("Must not write") } },
+      { db: { ...noCopy, $transaction: () => assert.fail("Must not write") } },
       {
         season: async () => ({ id: "season", name: "Season", leagueId: "league", isActive: false }),
       },

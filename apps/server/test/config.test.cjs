@@ -51,6 +51,19 @@ test("the reported version is the package version", () => {
   assert.match(appVersion, /^\d+\.\d+\.\d+(-[\w.]+)?$/);
 });
 
+test("the copied days default to a month back and three ahead, and never miss the schedule", () => {
+  const { copyWindow } = require("../dist/config");
+  assert.deepEqual(copyWindow({}), { pastDays: 30, futureDays: 90 });
+  assert.deepEqual(copyWindow({ CATALOG_PAST_DAYS: "365", CATALOG_FUTURE_DAYS: "" }), {
+    pastDays: 365,
+    futureDays: 90,
+  });
+  for (const value of ["6", "366", "1.5", "all"]) {
+    assert.throws(() => copyWindow({ CATALOG_PAST_DAYS: value }), /CATALOG_PAST_DAYS/);
+  }
+  assert.throws(() => copyWindow({ CATALOG_FUTURE_DAYS: "13" }), /CATALOG_FUTURE_DAYS/);
+});
+
 test("the Hub budget defaults to 60 calls a minute and rejects nonsense", () => {
   const { hubBudget, hubTimings } = require("../dist/config");
   // The lock outlasts the call and the others wait just past it, whatever the timeout.

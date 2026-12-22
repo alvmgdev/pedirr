@@ -21,6 +21,7 @@ import { Prisma, RequestStatus } from "@prisma/client";
 import { Infrastructure } from "../infrastructure";
 import { MetadataItem, MetadataProvider } from "../metadata/provider";
 import { mayRequestSeasons, Viewer } from "../auth";
+import { catalogEvent, catalogLeague } from "../metadata/copy";
 
 export type RequestTarget = { kind: "season" | "event"; identifier: string; parts?: string[] };
 export type Moderation = { decision: "approve" | "reject"; version: number; reason?: string };
@@ -79,14 +80,14 @@ export class RequestsService {
   ) {}
   private async target(input: RequestTarget) {
     if (input.kind === "event") {
-      const event = await this.metadata.event(input.identifier);
+      const event = await catalogEvent(this.infrastructure.db, this.metadata, input.identifier);
       if (!event.leagueId || event.isActive === false) {
         throw new BadRequestException({
           code: "INVALID_TARGET",
           message: "Event has no active league association",
         });
       }
-      const league = await this.metadata.league(event.leagueId);
+      const league = await catalogLeague(this.infrastructure.db, this.metadata, event.leagueId);
       return {
         entity: event,
         kind: "EVENT" as const,
@@ -101,7 +102,7 @@ export class RequestsService {
         message: "Season has no active league association",
       });
     }
-    const league = await this.metadata.league(season.leagueId);
+    const league = await catalogLeague(this.infrastructure.db, this.metadata, season.leagueId);
     return {
       entity: league,
       kind: "LEAGUE" as const,

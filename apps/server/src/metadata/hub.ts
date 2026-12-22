@@ -22,6 +22,7 @@ import {
   MetadataPage,
   MetadataProvider,
   MetadataSearch,
+  TeamRecord,
 } from "./provider";
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -121,6 +122,31 @@ export function parseMirrorTeams(value: unknown): LeagueSearch["teams"] {
     logoUrl: optional(row.strBadge),
     imageUrl: optional(row.strBadge),
   }));
+}
+export function parseAllTeams(value: unknown): TeamRecord[] {
+  if (!record(value) || !Array.isArray(value.list)) {
+    throw new Error("Invalid team list");
+  }
+  return value.list
+    .filter(
+      (row): row is Record<string, unknown> =>
+        record(row) && typeof row.hubId === "string" && typeof row.strTeam === "string",
+    )
+    .map((row) => ({
+      id: row.hubId as string,
+      name: row.strTeam as string,
+      shortId: optional(row.hubShortId),
+      shortName: optional(row.strTeamShort),
+      // Hub mixes internal references ("UUID:...") into the alternate names.
+      alternateNames: (optional(row.strAlternate) ?? "")
+        .split(",")
+        .map((name) => name.trim())
+        .filter((name) => name && !name.startsWith("UUID:")),
+      leagueName: optional(row.strLeague),
+      sportName: optional(row.strSport),
+      country: optional(row.strCountry),
+      logoUrl: optional(row.strBadge) ?? optional(row.strLogo),
+    }));
 }
 export function retrySeconds(value: string | null): number {
   if (value === null) {
@@ -310,6 +336,59 @@ export class HubProvider extends MetadataProvider {
       logger.warn({ upstream: "hub", failures, seconds: PAUSE_SECONDS }, "Hub calls paused");
     }
   }
+  /** One call to Hub, within the budgets, checked and read. Drops `key` when it is gone. */
+  private async call<T>(url: URL, parse: (value: unknown) => T, key?: string): Promise<T> {
+    const redis = this.infrastructure.redis;
+    await this.takeCall();
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        signal: AbortSignal.timeout(this.timings.timeoutMs),
+        redirect: "error",
+        headers: { Accept: "application/json", "User-Agent": `Pedirr/${appVersion}` },
+      });
+    } catch (error) {
+      await this.failed();
+      // A slow Hub and an unreachable one need different responses from whoever reads the log.
+      throw this.unavailable(
+        10,
+        error instanceof Error && error.name === "TimeoutError" ? "timeout" : "network",
+      );
+    }
+    if (response.status === 429) {
+      const seconds = retrySeconds(response.headers.get("retry-after"));
+      // A shorter concurrent response must not reduce an existing cooldown.
+      await redis.eval(
+        `local ttl=redis.call('TTL',KEYS[1]); if ttl<tonumber(ARGV[1]) then redis.call('SET',KEYS[1],'1','EX',ARGV[1]) end; return 1`,
+        1,
+        "pedirr:hub:cooldown",
+        seconds,
+      );
+      throw this.unavailable(seconds, "upstream_limit");
+    }
+    if (response.status === 404) {
+      if (key) {
+        await redis.del(key);
+      }
+      throw new NotFoundException({ code: "METADATA_NOT_FOUND", message: "Content not found" });
+    }
+    if (!response.ok) {
+      logger.warn({ upstream: "hub", status: response.status }, "Metadata request failed");
+      await this.failed();
+      throw this.unavailable(10, "upstream", response.status);
+    }
+    let value: T;
+    try {
+      value = parse(await response.json());
+    } catch {
+      throw new BadGatewayException({
+        code: "METADATA_INVALID",
+        message: "Metadata provider returned an unexpected response",
+      });
+    }
+    await redis.del("pedirr:hub:failures");
+    return value;
+  }
   /** Calls Hub once for all identical reads in progress, across replicas, and caches its answer. */
   private async fetch<T>(
     url: URL,
@@ -349,54 +428,9 @@ export class HubProvider extends MetadataProvider {
       if (settled && settled.freshUntil > Date.now()) {
         return settled.value;
       }
-      await this.takeCall();
-      let response: Response;
-      try {
-        response = await fetch(url, {
-          signal: AbortSignal.timeout(this.timings.timeoutMs),
-          redirect: "error",
-          headers: { Accept: "application/json", "User-Agent": `Pedirr/${appVersion}` },
-        });
-      } catch (error) {
-        await this.failed();
-        // A slow Hub and an unreachable one need different responses from whoever reads the log.
-        throw this.unavailable(
-          10,
-          error instanceof Error && error.name === "TimeoutError" ? "timeout" : "network",
-        );
-      }
-      if (response.status === 429) {
-        const seconds = retrySeconds(response.headers.get("retry-after"));
-        // A shorter concurrent response must not reduce an existing cooldown.
-        await redis.eval(
-          `local ttl=redis.call('TTL',KEYS[1]); if ttl<tonumber(ARGV[1]) then redis.call('SET',KEYS[1],'1','EX',ARGV[1]) end; return 1`,
-          1,
-          "pedirr:hub:cooldown",
-          seconds,
-        );
-        throw this.unavailable(seconds, "upstream_limit");
-      }
-      if (response.status === 404) {
-        await redis.del(key);
-        throw new NotFoundException({ code: "METADATA_NOT_FOUND", message: "Content not found" });
-      }
-      if (!response.ok) {
-        logger.warn({ upstream: "hub", status: response.status }, "Metadata request failed");
-        await this.failed();
-        throw this.unavailable(10, "upstream", response.status);
-      }
-      let value: T;
-      try {
-        value = parse(await response.json());
-      } catch {
-        throw new BadGatewayException({
-          code: "METADATA_INVALID",
-          message: "Metadata provider returned an unexpected response",
-        });
-      }
+      const value = await this.call(url, parse, key);
       const entry: Entry<T> = { value, freshUntil: Date.now() + ttl * 1000 };
       await redis.set(key, JSON.stringify(entry), "EX", ttl + keep);
-      await redis.del("pedirr:hub:failures");
       return value;
     } finally {
       await redis.eval(
@@ -425,6 +459,13 @@ export class HubProvider extends MetadataProvider {
       this.read(`/api/v2/json/search/team/${q}`, {}, parseMirrorTeams),
     ]);
     return { events, teams };
+  }
+  async allTeams() {
+    const refused = await this.refusal();
+    if (refused) {
+      throw refused;
+    }
+    return this.call(new URL("https://sportarr.net/api/v2/json/all/teams"), parseAllTeams);
   }
   sports() {
     // Hub lists a few dozen sports, so one page covers them; they rarely change.

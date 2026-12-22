@@ -1,3 +1,6 @@
+// A window small enough to follow page by page.
+process.env.CATALOG_PAST_DAYS = "7";
+process.env.CATALOG_FUTURE_DAYS = "14";
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const { execFileSync } = require("node:child_process");
@@ -228,10 +231,38 @@ async function main() {
     // Users on a plan, the whole catalog for others.
     await db.hubLeague.createMany({
       data: [
-        { id: "league-ufc", name: "UFC", sportId: "sport-combat", syncedAt: new Date() },
-        { id: "league-nba", name: "NBA", sportId: "sport-basketball", syncedAt: new Date() },
-        { id: "league-wnba", name: "WNBA", sportId: "sport-basketball", syncedAt: new Date() },
+        {
+          id: "league-ufc",
+          name: "UFC",
+          sportId: "sport-combat",
+          searchText: "ufc ,",
+          syncedAt: new Date(),
+        },
+        {
+          id: "league-nba",
+          name: "NBA",
+          sportId: "sport-basketball",
+          searchText: "nba ,",
+          syncedAt: new Date(),
+        },
+        {
+          id: "league-wnba",
+          name: "WNBA",
+          sportId: "sport-basketball",
+          searchText: "wnba ,",
+          syncedAt: new Date(),
+        },
       ],
+    });
+    await db.hubTeam.create({
+      data: {
+        id: "team-lakers",
+        name: "Los Angeles Lakers",
+        leagueName: "NBA",
+        logoUrl: "https://example.invalid/lakers.png",
+        searchText: "los angeles lakers ,",
+        syncedAt: new Date(),
+      },
     });
     const plan = await db.plan.create({
       data: {
@@ -293,23 +324,19 @@ async function main() {
     const kinds = (result) => result.results.map((item) => item.entityType);
     assert.deepEqual([...new Set(kinds(lakers))], ["team", "event"]);
     const team = lakers.results.find((item) => item.entityType === "team");
-    assert.deepEqual(team, {
-      id: "team-lakers",
-      name: "Los Angeles Lakers",
-      entityType: "team",
-      imageUrl: "https://example.invalid/lakers.png",
-      logoUrl: "https://example.invalid/lakers.png",
-    });
-    assert.equal(lakers.results.filter((item) => item.entityType === "event").length, 20);
+    assert.deepEqual([team.id, team.name], ["team-lakers", "Los Angeles Lakers"]);
+    assert.equal(team.logoUrl, "https://example.invalid/lakers.png");
+    assert.equal(lakers.results.filter((item) => item.entityType === "event").length, 30);
     const ufc = await controller.search({ q: "ufc" }, as(fighter));
     assert.deepEqual(
       ufc.results.map((item) => [item.entityType, item.name]),
       [
         ["league", "UFC"],
-        ["event", "UFC 319"],
+        // Still to come first, soonest first; then the past.
         ["event", "UFC 320"],
         ["event", "UFC 321"],
         ["event", "UFC 322"],
+        ["event", "UFC 319"],
       ],
     );
     // Events of leagues outside the plan are not found.

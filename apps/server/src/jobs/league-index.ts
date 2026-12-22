@@ -1,5 +1,6 @@
 import { Queue } from "bullmq";
 import { Infrastructure } from "../infrastructure";
+import { searchText } from "../metadata/text";
 import { LEAGUE_INDEX_SETTING } from "../metadata/access";
 import { MetadataProvider } from "../metadata/provider";
 import { PagedJob, pagedSync, text } from "./paged-sync";
@@ -43,6 +44,11 @@ export function indexLeagues(
           sportName: text(league.sportName),
           country: text(league.country),
           logoUrl: text(league.logoUrl),
+          searchText: searchText(
+            league.name,
+            league.abbreviation,
+            ...(Array.isArray(league.alternateNames) ? league.alternateNames : []),
+          ),
           syncedAt,
         };
         return db.hubLeague.upsert({

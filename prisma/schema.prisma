@@ -332,20 +332,39 @@ model PlanGrant {
 /// Hub's leagues with their sport, refreshed daily by the worker. Hub search results do not say
 /// which sport a league belongs to, so catalog listings for users on a plan are built from here.
 model HubLeague {
-  id        String   @id
-  shortId   String?
-  name      String
-  sportId   String?
-  sportName String?
-  country   String?
-  logoUrl   String?
-  syncedAt  DateTime
+  id         String   @id
+  shortId    String?
+  name       String
+  sportId    String?
+  sportName  String?
+  country    String?
+  logoUrl    String?
+  /// The name as `searchText` writes it, for search.
+  searchText String   @default("")
+  syncedAt   DateTime
 
   @@index([sportId])
   @@index([syncedAt])
 }
 
-/// Hub's events from 7 days ago to 14 days ahead, refreshed by the worker, so the schedule can be
+/// Every team of Hub, copied daily by the worker for search. Its league is known by name only.
+model HubTeam {
+  id         String   @id
+  shortId    String?
+  name       String
+  leagueName String?
+  sportName  String?
+  country    String?
+  logoUrl    String?
+  /// The team's names as `searchText` writes them.
+  searchText String
+  syncedAt   DateTime
+
+  @@index([syncedAt])
+  @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin)
+}
+
+/// Hub's events from a month ago to three months ahead by default, refreshed by the worker, so the schedule can be
 /// paged and both it and search filtered by plan in Pedirr. `item` is Hub's event as served.
 model HubEvent {
   id               String    @id
@@ -361,10 +380,15 @@ model HubEvent {
   status           String?
   isActive         Boolean   @default(true)
   item             Json
+  /// The names of the event, its teams and its league as `searchText` writes them.
+  searchText       String    @default("")
   syncedAt         DateTime
 
   @@index([scheduledStart])
   @@index([leagueId, scheduledStart])
+  @@index([homeTeamId])
+  @@index([awayTeamId])
+  @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin)
   @@index([syncedAt])
 }
 
