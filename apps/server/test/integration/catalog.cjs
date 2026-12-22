@@ -280,7 +280,13 @@ async function main() {
       ],
     );
     // Hub being busy only loses those results.
-    assert.deepEqual((await controller.search({ q: "boom" }, as(fighter))).results, []);
+    const busy = await controller.search({ q: "boom" }, as(fighter));
+    assert.deepEqual([busy.results, busy.partial], [[], true]);
+    // Without a plan the league list comes from the index too, so it never waits for Hub.
+    assert.deepEqual(
+      (await controller.leagues({ page: 1 }, as(admin))).total,
+      await db.hubLeague.count(),
+    );
     // Without a restrictive plan, and for administrators, the league index answers first (every
     // league) and Hub's main search adds the rest.
     for (const viewer of [free, admin]) {

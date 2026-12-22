@@ -7,6 +7,8 @@ import { MetadataProvider } from "./provider";
 
 /** What a user on a plan may see: league grants by Hub ID and sport grants by Hub sport ID. */
 export type PlanScope = { leagues: Set<string>; sports: Set<string> };
+/** The setting recording the last complete copy of the league index. */
+export const LEAGUE_INDEX_SETTING = "index.leagues";
 const LEAGUE_PAGE_SIZE = 30;
 const leagueFields = {
   id: true,
@@ -139,8 +141,15 @@ export class CatalogAccess {
       results: rows.map((row) => ({ ...this.item(row), entityType: "league" as const })),
     };
   }
-  /** A page of the plan's leagues, shaped like Hub's league list. */
-  async leaguePage(scope: PlanScope, page: number): Promise<MetadataPage> {
+  /** Whether the league index has ever been copied whole. */
+  async leaguesReady() {
+    const setting = await this.infrastructure.db.setting.findUnique({
+      where: { key: LEAGUE_INDEX_SETTING },
+    });
+    return setting !== null;
+  }
+  /** A page of the plan's leagues (every league without a plan), shaped like Hub's league list. */
+  async leaguePage(scope: PlanScope | null, page: number): Promise<MetadataPage> {
     const where = this.where(scope);
     const [rows, total] = await this.infrastructure.db.$transaction([
       this.infrastructure.db.hubLeague.findMany({

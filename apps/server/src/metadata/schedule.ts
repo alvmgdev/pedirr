@@ -5,8 +5,11 @@ import { MetadataItem, MetadataPage, MetadataProvider, MetadataSearch } from "./
 
 export const DAY = 86400000;
 const WEEK = 7 * DAY;
-/** A copy older than this is not trusted; the schedule then comes from Hub as before. */
-const MAX_AGE = 2 * DAY;
+/**
+ * How old a complete copy may be. It reaches 14 days ahead, so for a week it still covers the
+ * seven days the schedule shows; a slightly old schedule beats waiting for a Hub that is down.
+ */
+const MAX_AGE = WEEK;
 /** The setting recording the last complete copy of the schedule, which makes it usable. */
 export const SCHEDULE_SETTING = "index.schedule";
 export const SCHEDULE_PAGE_SIZE = 60;

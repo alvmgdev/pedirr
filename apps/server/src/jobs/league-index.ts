@@ -1,5 +1,6 @@
 import { Queue } from "bullmq";
 import { Infrastructure } from "../infrastructure";
+import { LEAGUE_INDEX_SETTING } from "../metadata/access";
 import { MetadataProvider } from "../metadata/provider";
 import { PagedJob, pagedSync, text } from "./paged-sync";
 
@@ -7,7 +8,6 @@ export const LEAGUE_INDEX_JOB = "league-index";
 /** The index is copied again once its last complete copy is older than this. */
 export const LEAGUE_INDEX_MAX_AGE_MS = 86400000;
 /** When the last complete copy finished; a copy cut short does not count. */
-export const LEAGUE_INDEX_SETTING = "index.leagues";
 
 /** Whether the index has never been copied completely, or not in the last day. */
 export async function leagueIndexStale(infrastructure: Infrastructure, now = Date.now()) {

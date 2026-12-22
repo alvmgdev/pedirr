@@ -538,7 +538,7 @@ const responses: Record<string, Schema> = {
   "PATCH reseller/clients/{id}": ref("PublicUser"),
   "POST reseller/clients/{id}/password": ref("Ok"),
   "PATCH admin/policies": ref("AccessPolicy"),
-  // `partial`: Hub had not answered within two seconds; asking again shortly may find more.
+  // `partial`: Hub's part is missing (slower than two seconds, or failing); asking again shortly may find more.
   "GET catalog/search": { allOf: [ref("MetadataSearch"), object({ partial: boolean })] },
   "GET catalog/leagues": ref("MetadataPage"),
   "GET catalog/leagues/{id}": ref("MetadataItem"),

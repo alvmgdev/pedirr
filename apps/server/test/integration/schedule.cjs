@@ -316,11 +316,16 @@ async function main() {
     const sparks = await controller.search({ q: "sparks" }, as(fighter));
     assert.deepEqual(sparks.results, []);
 
-    // A stale copy is not used: the schedule comes from Hub again.
-    await db.setting.update({
-      where: { key: SCHEDULE_SETTING },
-      data: { value: { completedAt: new Date(now - 3 * DAY).toISOString() } },
-    });
+    // A copy a few days old still covers the week shown; one older than a week is not used, and
+    // the schedule comes from Hub again.
+    const copiedDaysAgo = (days) =>
+      db.setting.update({
+        where: { key: SCHEDULE_SETTING },
+        data: { value: { completedAt: new Date(now - days * DAY).toISOString() } },
+      });
+    await copiedDaysAgo(6);
+    assert.equal(await schedule.ready(), true);
+    await copiedDaysAgo(8);
     assert.equal(await schedule.ready(), false);
     let hubAsked = false;
     const asked = [];
