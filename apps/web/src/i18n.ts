@@ -228,6 +228,10 @@ const en = {
   environmentDisabled: "This service is not available",
   environmentDisabledHelp: "{{name}} is not available right now. Contact whoever gave you access.",
   planSearchNote: "Search shows the leagues, teams and events your plan ({{name}}) includes.",
+  searchingMore: "Looking for more events…",
+  searchMoreFailed: "More events could not be loaded.",
+  similarResults: "Nothing matches “{{query}}” exactly. These names are similar.",
+  noResults: "Nothing found for “{{query}}”.",
   olderEventsHint:
     "Can't find an older event? Open its league and choose the season: all its events are there.",
   openLeague: "Open {{name}}",
@@ -807,6 +811,10 @@ const es: Record<keyof typeof en, string> = {
     "{{name}} no está disponible ahora mismo. Contacta con quien te dio acceso.",
   planSearchNote:
     "La búsqueda muestra las ligas, equipos y eventos que incluye tu plan ({{name}}).",
+  searchingMore: "Buscando más eventos…",
+  searchMoreFailed: "No se han podido cargar más eventos.",
+  similarResults: "Nada coincide exactamente con «{{query}}». Estos nombres se parecen.",
+  noResults: "No hay resultados para «{{query}}».",
   olderEventsHint:
     "¿No encuentras un evento más antiguo? Abre su liga y elige la temporada: allí están todos sus eventos.",
   openLeague: "Abrir {{name}}",

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useMutation, useInfiniteQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -24,6 +24,14 @@ import {
   timezoneOf,
   useQuota,
 } from "./ui";
+import { readCatalog } from "./hub";
+import { useCatalogSearch } from "./search";
+
+/** Shorter texts match nearly everything. */
+const MIN_SEARCH_LENGTH = 2;
+/** A pause this long between letters starts a search. */
+const TYPING_MS = 150;
+
 export function Discover({ user }: { user: User }) {
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
@@ -31,18 +39,38 @@ export function Discover({ user }: { user: User }) {
   const mode = params.get("view") ?? "upcoming";
   const page = Number(params.get("page") ?? 1) || 1;
   const [text, setText] = useState(query);
-  const path = query
-    ? `/catalog/search?q=${encodeURIComponent(query)}`
-    : `/catalog/${mode === "leagues" ? "leagues" : "upcoming"}?page=${page}`;
+  // The address follows what is typed and the field follows the address (back, links), but never
+  // an older address over newer letters.
+  const applied = useRef(query);
+  const search = (value: string) => {
+    const next = value.trim();
+    if (next === query || (next && next.length < MIN_SEARCH_LENGTH)) {
+      return;
+    }
+    applied.current = next;
+    // Going back leaves the search instead of undoing it letter by letter.
+    const type = params.get("type");
+    setParams(next ? { q: next, ...(query && type ? { type } : {}) } : {}, { replace: !!query });
+  };
+  useEffect(() => {
+    const timer = setTimeout(() => search(text), TYPING_MS);
+    return () => clearTimeout(timer);
+    // Only typing starts a search; the address changing must not put the old text back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text]);
+  useEffect(() => {
+    if (query !== applied.current) {
+      applied.current = query;
+      setText(query);
+    }
+  }, [query]);
+  const found = useCatalogSearch(query);
+  const path = `/catalog/leagues?page=${page}`;
   const schedule = !query && mode !== "leagues";
   const catalog = useQuery({
-    enabled: !schedule,
+    enabled: !query && !schedule,
     queryKey: ["catalog", path],
-    queryFn: () => api<Page & { results?: Item[]; partial?: boolean }>(path),
-    // A search answers from Pedirr's own copy first; while Hub's part is still on its way, ask
-    // again a few times to add it.
-    refetchInterval: (query) =>
-      query.state.data?.partial && query.state.dataUpdateCount < 4 ? 2500 : false,
+    queryFn: () => api<Page>(path),
   });
   const upcoming = useInfiniteQuery({
     queryKey: ["upcoming"],
@@ -51,21 +79,32 @@ export function Discover({ user }: { user: User }) {
     queryFn: ({ pageParam }) => api<Page>(`/catalog/upcoming?page=${pageParam}`),
     getNextPageParam: (last) => (last.hasMore ? (last.nextPage ?? last.page + 1) : undefined),
   });
-  const result = schedule ? upcoming : catalog;
+  const result = query ? found.local : schedule ? upcoming : catalog;
   const popular = useQuery({
     queryKey: ["popular"],
     queryFn: () => api<{ items: { id: string; metadata: Item }[] }>("/catalog/popular"),
   });
   const category = params.get("type") ?? "";
-  const results = schedule
-    ? [
-        ...new Map(
-          (upcoming.data?.pages.flatMap((part) => part.items) ?? []).map((item) => [item.id, item]),
-        ).values(),
-      ]
-    : (catalog.data?.results ?? catalog.data?.items ?? []);
+  const results = query
+    ? found.results
+    : schedule
+      ? [
+          ...new Map(
+            (upcoming.data?.pages.flatMap((part) => part.items) ?? []).map((item) => [
+              item.id,
+              item,
+            ]),
+          ).values(),
+        ]
+      : (catalog.data?.items ?? []);
   const items =
     query && category ? results.filter((item) => item.entityType === category) : results;
+  /** How many results of a kind there are; "+" when there are more than are shown. */
+  const count = (kind: string) => {
+    const kinds = kind ? [kind] : ["league", "team", "event"];
+    const total = results.filter((item) => kinds.includes(item.entityType ?? "")).length;
+    return `${total}${kinds.some((one) => found.limited.includes(one)) ? "+" : ""}`;
+  };
   return (
     <>
       <div className="discover-head">
@@ -77,9 +116,7 @@ export function Discover({ user }: { user: User }) {
           className="search-bar"
           onSubmit={(event) => {
             event.preventDefault();
-            if (text.trim().length >= 2) {
-              setParams({ q: text.trim() });
-            }
+            search(text);
           }}
         >
           <label className="sr-only" htmlFor="search">
@@ -92,6 +129,8 @@ export function Discover({ user }: { user: User }) {
             </svg>
             <input
               id="search"
+              type="search"
+              autoComplete="off"
               value={text}
               onChange={(event) => setText(event.target.value)}
               placeholder={t("searchPlaceholder")}
@@ -153,6 +192,12 @@ export function Discover({ user }: { user: User }) {
                   onClick={() => setParams({ ...Object.fromEntries(params), type: value })}
                 >
                   {t(label)}
+                  {!found.local.isPending && (
+                    <>
+                      {" "}
+                      <span className="tab-count">{count(value)}</span>
+                    </>
+                  )}
                 </button>
               ))}
             </nav>
@@ -160,6 +205,7 @@ export function Discover({ user }: { user: User }) {
           {query && user.plan && !user.plan.allContent && (
             <p className="muted">{t("planSearchNote", { name: user.plan.name })}</p>
           )}
+          {query && found.similar && <p className="muted">{t("similarResults", { query })}</p>}
           {result.isPending ? (
             <>
               <Loading />
@@ -193,7 +239,7 @@ export function Discover({ user }: { user: User }) {
                     {query && (
                       <h2>
                         {t(kind === "league" ? "leagues" : kind === "team" ? "teams" : "events")}{" "}
-                        <span className="result-count">{group.length}</span>
+                        <span className="result-count">{count(kind)}</span>
                       </h2>
                     )}
                     <div className="fixtures">
@@ -210,7 +256,23 @@ export function Discover({ user }: { user: User }) {
                   </section>
                 );
               })}
-              {!items.length && <p className="empty">{t("empty")}</p>}
+              {!items.length && !found.searchingMore && (
+                <p className="empty">{query ? t("noResults", { query }) : t("empty")}</p>
+              )}
+            </div>
+          )}
+          {query && (
+            <div className="search-more" role="status">
+              {found.searchingMore ? (
+                <p className="muted">{t("searchingMore")}</p>
+              ) : found.more.error && !found.more.isFetching ? (
+                <p className="muted">
+                  {t("searchMoreFailed")}{" "}
+                  <button className="quiet" onClick={() => void found.more.refetch()}>
+                    {t("retry")}
+                  </button>
+                </p>
+              ) : null}
             </div>
           )}
           {/* Searches return a limited number of events; older ones live under their league. */}
@@ -341,7 +403,7 @@ export function CatalogDetail({ user }: { user: User }) {
   const mayRequest = kind !== "season" || mayRequestSeasons(user);
   const detail = useQuery({
     queryKey: ["detail", kind, id],
-    queryFn: () => api<Item>(`/catalog/${kind}s/${encodeURIComponent(id)}`),
+    queryFn: () => readCatalog<Item>(`/catalog/${kind}s/${encodeURIComponent(id)}`),
     enabled: valid,
   });
   const listPath =
@@ -350,7 +412,7 @@ export function CatalogDetail({ user }: { user: User }) {
       : `/catalog/events?${kind === "season" ? "season" : "team"}=${encodeURIComponent(id)}&page=${page}&order=${order}`;
   const list = useQuery({
     queryKey: ["detail-list", listPath],
-    queryFn: () => api<Page>(listPath),
+    queryFn: () => readCatalog<Page>(listPath),
     enabled: valid && kind !== "event",
   });
   const availability = useQuery({
