@@ -107,6 +107,15 @@ async function main() {
     assert.deepEqual((await search(null, "champions madrid")).events, ["soon"]);
     // Teams called exactly that first, the one that plays most before the others.
     assert.deepEqual((await search(null, "real madrid")).teams, ["rm", "rmb", "rmj"]);
+    // Events are found by what their league goes by, alone or with other words, plan included.
+    await db.hubLeague.update({
+      where: { id: "cup" },
+      data: { searchText: searchText("UEFA Champions League", "UCL") },
+    });
+    assert.deepEqual((await search(null, "ucl")).events, ["soon"]);
+    assert.deepEqual((await search(null, "ucl bayern")).events, ["soon"]);
+    assert.deepEqual((await search(null, "ucl atletico")).events, []);
+    assert.deepEqual((await search(["liga"], "ucl")).events, []);
     // Major teams, which Hub numbered first, go before others that match as well.
     assert.deepEqual((await search(null, "madrid")).teams.slice(0, 2), ["atm", "rm"]);
     // Up to three letters must start a word.

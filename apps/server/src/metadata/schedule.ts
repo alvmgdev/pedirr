@@ -2,7 +2,16 @@ import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { Infrastructure } from "../infrastructure";
 import { teamItem } from "./copy";
-import { importance, likeness, matches, phrase, SEARCH_LIMIT, similarly } from "./query";
+import {
+  importance,
+  likeness,
+  matches,
+  phrase,
+  SEARCH_LIMIT,
+  similarly,
+  matchesOr,
+  words,
+} from "./query";
 import { searchKey } from "./text";
 import { MetadataItem, MetadataPage, MetadataProvider, MetadataSearch } from "./provider";
 
@@ -176,12 +185,21 @@ export class Schedule {
     }
     throw new Error("Unreachable upcoming pagination");
   }
-  private searchEvents(leagues: Set<string> | null, key: string, similar: boolean) {
+  private async searchEvents(leagues: Set<string> | null, key: string, similar: boolean) {
+    const called = similar ? new Map<string, string[]>() : await this.leaguesCalled(key);
+    const ofLeague = (word: string) => {
+      const ids = called.get(word);
+      return ids ? Prisma.sql`e."leagueId" = ANY(${ids})` : null;
+    };
     return similarly(this.infrastructure.db, similar, async (tx) => {
       const rows = await tx.$queryRaw<{ item: MetadataItem }[]>`
         SELECT e."item" FROM "HubEvent" e
         WHERE e."isActive" AND e."status" IS DISTINCT FROM 'cancelled'
-          AND ${matches(Prisma.sql`e."searchText"`, key, similar)}
+          AND ${
+            similar
+              ? matches(Prisma.sql`e."searchText"`, key, true)
+              : matchesOr(Prisma.sql`e."searchText"`, key, ofLeague)
+          }
           ${leagues ? Prisma.sql`AND e."leagueId" = ANY(${[...leagues]})` : Prisma.empty}
         ORDER BY ${similar ? likeness(Prisma.sql`e."searchText"`, key) : phrase(Prisma.sql`e."searchText"`, key)},
           -- What is on or still to come first, soonest first; then the past, latest first.
@@ -190,6 +208,20 @@ export class Schedule {
         LIMIT ${SEARCH_LIMIT}`;
       return rows.map((row) => ({ ...row.item, entityType: "event" as const }));
     });
+  }
+  /**
+   * The leagues that go by each word of a search. Events only carry their league's full name, so
+   * this is how "f1 bahrain" or "epl" find theirs.
+   */
+  private async leaguesCalled(key: string) {
+    const called = new Map<string, string[]>();
+    const rows = await this.infrastructure.db.$queryRaw<{ word: string; ids: string[] }[]>`
+      SELECT w.word, array_agg(l."id") AS ids
+      FROM unnest(${words(key)}::text[]) AS w(word)
+      JOIN "HubLeague" l ON ' ' || l."searchText" || ' ' LIKE '% ' || w.word || ' %'
+      GROUP BY w.word`;
+    rows.forEach((row) => called.set(row.word, row.ids));
+    return called;
   }
   /**
    * A team belongs to a plan through its own league or by playing in one of the plan's leagues:
