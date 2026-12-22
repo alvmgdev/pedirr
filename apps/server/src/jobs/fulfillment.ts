@@ -152,12 +152,25 @@ export class Fulfillment {
     // How long one run waits for Sportarr to import events it was just asked to refresh.
     private readonly importWait = { attempts: 6, delayMs: 5000 },
   ) {}
-  private async plan(scopeValue: Prisma.JsonValue) {
+  private async plan(scopeValue: Prisma.JsonValue, status: RequestStatus) {
     const scope = scopeValue as Record<string, unknown>;
     if (!scope || scope.provider !== "hub" || !["event", "season"].includes(String(scope.kind))) {
       throw conflict();
     }
     const savedLeague = parseItem(scope.league);
+    if (scope.kind === "event" && status === "AVAILABLE") {
+      // Its files are there, so only Sportarr is asked whether they still are. Should they be
+      // gone, the request goes back to approved and the next run reads the event from Hub again.
+      const saved = parseItem(scope.event);
+      if (
+        savedLeague.shortId &&
+        typeof savedLeague.sportName === "string" &&
+        saved.leagueId === savedLeague.id &&
+        Date.parse(saved.scheduledStart ?? "") < Date.now()
+      ) {
+        return { league: savedLeague, events: [saved], closed: true };
+      }
+    }
     const league = await this.metadata.league(savedLeague.id);
     if (league.id !== savedLeague.id || !league.shortId || typeof league.sportName !== "string") {
       throw conflict();
@@ -252,7 +265,7 @@ export class Fulfillment {
             lost = true;
           });
       }, 10000);
-      const plan = await this.plan(request.scope);
+      const plan = await this.plan(request.scope, request.status);
       const events = plan.events.filter(
         (event) => event.isActive !== false && event.status !== "cancelled",
       );
