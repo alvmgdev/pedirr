@@ -58,10 +58,6 @@ async function main() {
         return league;
       },
       search: async (q) => {
-        // A slow Hub: answers after the search has stopped waiting for it.
-        if (q === "slowpoke") {
-          await new Promise((resolve) => setTimeout(resolve, 2600));
-        }
         return { query: q, total: 1, results: [{ id: "x", name: q, entityType: "team" }] };
       },
       seasons: async () => ({ items: [], total: 0, page: 1, pageSize: 50, totalPages: 0 }),
@@ -270,7 +266,7 @@ async function main() {
     assert.deepEqual([list.total, list.totalPages], [3, 1]);
     // The whole catalog through Hub's league-aware search, kept to the plan's leagues: unknown
     // leagues are left out, and events come back with the league's Hub ID.
-    const night = await controller.search({ q: "night" }, as(fighter));
+    const night = await controller.searchMore({ q: "night" }, as(fighter));
     assert.deepEqual(
       night.results.map((item) => [item.entityType, item.id, item.leagueId ?? null]),
       [
@@ -279,16 +275,26 @@ async function main() {
         ["event", "hub-nba", "league-nba"],
       ],
     );
-    // Hub being busy only loses those results.
-    const busy = await controller.search({ q: "boom" }, as(fighter));
-    assert.deepEqual([busy.results, busy.partial], [[], true]);
+    // Hub being busy is said, so the page can offer to try again; the search itself never asks.
+    await assert.rejects(controller.searchMore({ q: "boom" }, as(fighter)), /Hub is busy/);
+    assert.deepEqual((await controller.search({ q: "boom" }, as(fighter))).results, []);
+    // What a browser found in Hub is checked by league, with either ID; unknown ones are left out.
+    const asked = { leagues: ["lg-1", "league-nba", "lg-4", "lg-99"] };
+    const allowed = await controller.allowed(asked, as(fighter));
+    assert.equal(allowed.all, false);
+    assert.deepEqual(allowed.leagues.map((league) => league.id).sort(), [
+      "league-nba",
+      "league-ufc",
+    ]);
+    const everything = await controller.allowed(asked, as(free));
+    assert.deepEqual([everything.all, everything.leagues.length], [true, 3]);
     // Without a plan the league list comes from the index too, so it never waits for Hub.
     assert.deepEqual(
       (await controller.leagues({ page: 1 }, as(admin))).total,
       await db.hubLeague.count(),
     );
-    // Without a restrictive plan, and for administrators, the league index answers first (every
-    // league) and Hub's main search adds the rest.
+    // Without a restrictive plan, and for administrators, every league is found, and Hub's main
+    // search stands in for browsers that cannot ask it.
     for (const viewer of [free, admin]) {
       const found = await controller.search({ q: "nba" }, as(viewer));
       assert.deepEqual(
@@ -296,18 +302,15 @@ async function main() {
         [
           ["league", "NBA"],
           ["league", "WNBA"],
-          ["team", "nba"],
         ],
       );
-      assert.equal(found.partial, false);
+      assert.deepEqual([found.similar, found.limited], [false, []]);
+      const more = await controller.searchMore({ q: "nba" }, as(viewer));
+      assert.deepEqual(
+        more.results.map((item) => item.entityType),
+        ["team"],
+      );
     }
-    // A slow Hub is not waited for: the local results come back within about two seconds, marked
-    // partial, and Hub's answer is not lost to whoever asks again.
-    const before = Date.now();
-    const quick = await controller.search({ q: "slowpoke" }, as(admin));
-    const waited = Date.now() - before;
-    assert.ok(waited >= 1900 && waited < 2500, `waited ${waited} ms`);
-    assert.deepEqual([quick.results, quick.partial], [[], true]);
 
     // Single leagues, seasons and events outside the plan say so.
     assert.equal((await controller.league({ id: "lg-1" }, as(fighter))).name, "UFC");
@@ -393,10 +396,10 @@ async function main() {
     await db.plan.update({ where: { id: plan.id }, data: { allContent: true } });
     assert.deepEqual(
       (await controller.search({ q: "nba" }, as(fighter))).results.map((item) => item.name),
-      ["NBA", "WNBA", "nba"],
+      ["NBA", "WNBA"],
     );
     console.log(
-      "Catalog integration passed: paged league index with lock and cleanup, local-first search that waits for Hub at most two seconds, plan-limited search (league index and Hub's league-aware search) and league list, refusals for leagues, seasons and events outside the plan, Hub fallback for unindexed leagues, filtered team events, schedule and popular leagues, unrestricted viewers.",
+      "Catalog integration passed: paged league index with lock and cleanup, search that never asks Hub, plan-limited search and Hub results (league index and Hub's league-aware search) and league list, refusals for leagues, seasons and events outside the plan, Hub fallback for unindexed leagues, filtered team events, schedule and popular leagues, unrestricted viewers.",
     );
   } finally {
     await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);

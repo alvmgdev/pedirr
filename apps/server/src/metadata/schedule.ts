@@ -2,7 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { Infrastructure } from "../infrastructure";
 import { teamItem } from "./copy";
-import { likeness, matches, phrase, similarly } from "./query";
+import { likeness, matches, phrase, SEARCH_LIMIT, similarly } from "./query";
 import { searchKey } from "./text";
 import { MetadataItem, MetadataPage, MetadataProvider, MetadataSearch } from "./provider";
 
@@ -16,7 +16,6 @@ const MAX_AGE = WEEK;
 /** The setting recording the last complete copy of the schedule, which makes it usable. */
 export const SCHEDULE_SETTING = "index.schedule";
 export const SCHEDULE_PAGE_SIZE = 60;
-const SEARCH_LIMIT = 30;
 const ORDER = [
   { scheduledStart: "asc" },
   { id: "asc" },

@@ -2,6 +2,8 @@ import { BadRequestException, Controller, Get, Param, Query, Req } from "@nestjs
 import { ApiProperty, ApiTags } from "@nestjs/swagger";
 import { Transform, Type } from "class-transformer";
 import {
+  ArrayMaxSize,
+  IsArray,
   IsDateString,
   IsIn,
   IsInt,
@@ -16,14 +18,13 @@ import {
 import { AuthRequest, AuthService } from "../auth";
 import { Infrastructure, logger } from "../infrastructure";
 import { MetadataProvider, MetadataSearch } from "./provider";
-import { CatalogAccess, PlanScope } from "./access";
+import { CatalogAccess } from "./access";
+import { SEARCH_LIMIT } from "./query";
 import { catalogEvent, catalogLeague, catalogTeam } from "./copy";
 import { Schedule } from "./schedule";
 import { planNotAllowed } from "../plans";
 import { requestsVisibleTo } from "../requests/visibility";
 
-/** How long a search waits for Hub before answering with what Pedirr has locally. */
-const HUB_SEARCH_WAIT_MS = 2000;
 type SearchResult = MetadataSearch["results"][number];
 export class CatalogPage {
   @ApiProperty({ required: false, default: 1 })
@@ -40,6 +41,14 @@ export class SearchQuery {
   @MinLength(2)
   @MaxLength(100)
   q!: string;
+}
+export class AllowedQuery {
+  @ApiProperty({ type: String, description: "Hub IDs or short IDs, separated by commas" })
+  @Transform(({ value }) => (typeof value === "string" ? value.split(",").filter(Boolean) : value))
+  @IsArray()
+  @ArrayMaxSize(100)
+  @Matches(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$/, { each: true })
+  leagues!: string[];
 }
 export class CatalogIdentifier {
   @ApiProperty() @Matches(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$/) id!: string;
@@ -92,15 +101,14 @@ export class CatalogController {
   private limit(req: AuthRequest) {
     return this.auth.rate(`catalog:${req.viewer!.id}`, 90, 60);
   }
+  /** Pedirr's own copy only, so it answers at once: people search as they type. */
   @Get("search") async search(@Query() query: SearchQuery, @Req() req: AuthRequest) {
-    await this.limit(req);
+    // Counted apart from the rest of the catalog: typing a few words takes many searches.
+    await this.auth.rate(`catalog-search:${req.viewer!.id}`, 300, 60);
     const started = Date.now();
     const scope = await this.access.scope(req.viewer!);
-    // Hub is asked at once but never waited for long: its answers often take seconds. What it
-    // returns late is cached by the provider, so asking again (as the page does) finds it.
-    const hub = this.hubSearch(scope, query.q);
     const allowed = scope ? await this.access.leagueIds(scope) : null;
-    const search = async (similar: boolean) => {
+    const search = async (similar: boolean): Promise<SearchResult[]> => {
       const [leagues, others] = await Promise.all([
         this.access.searchLeagues(scope, query.q, similar),
         this.schedule.search(allowed, query.q, similar),
@@ -109,56 +117,42 @@ export class CatalogController {
     };
     const exact = await search(false);
     // Nothing holds those words: probably a typing mistake.
-    const local = exact.length ? exact : await search(true);
-    const remote = await Promise.race([
-      hub,
-      new Promise<undefined>((resolve) => {
-        const wait = Math.max(0, HUB_SEARCH_WAIT_MS - (Date.now() - started));
-        setTimeout(() => resolve(undefined), wait).unref();
-      }),
-    ]);
-    const results = [...local];
-    const seen = new Set(results.map((item) => item.id));
-    for (const item of remote ?? []) {
-      if (!seen.has(item.id)) {
-        seen.add(item.id);
-        results.push(item);
-      }
-    }
+    const results = exact.length ? exact : await search(true);
     // How searches feel in production. Never what was searched, which may say who somebody is.
-    logger.info(
-      {
-        ms: Date.now() - started,
-        hub: remote === undefined ? "late" : remote === null ? "failed" : "answered",
-        local: local.length,
-        results: results.length,
-      },
-      "Catalog search",
-    );
-    // `partial`: Hub's part is missing, so asking again in a moment may find more.
-    return { query: query.q, total: results.length, results, partial: !remote };
+    logger.info({ ms: Date.now() - started, results: results.length }, "Catalog search");
+    return {
+      query: query.q,
+      total: results.length,
+      results,
+      similar: !exact.length && results.length > 0,
+      /** Kinds that may have more matches than are returned. */
+      limited: (["league", "team", "event"] as const).filter(
+        (kind) => results.filter((item) => item.entityType === kind).length >= SEARCH_LIMIT,
+      ),
+    };
   }
   /**
-   * Hub's part of a search. Without a plan its main search; on a plan its league-aware search
-   * (the main one does not say which league a result belongs to), kept to the plan. Never throws:
-   * Hub being busy or down only loses its part, which is then null.
+   * Hub's part of a search, for browsers that cannot ask Hub themselves. Without a plan its main
+   * search; on a plan its league-aware search (the main one does not say which league a result
+   * belongs to), kept to the plan.
    */
-  private async hubSearch(scope: PlanScope | null, query: string): Promise<SearchResult[] | null> {
-    try {
-      if (!scope) {
-        return (await this.metadata.search(query)).results;
-      }
-      const found = await this.access.withinPlan(
-        scope,
-        await this.metadata.searchWithLeagues(query),
-      );
-      return [...found.teams, ...found.events].map((item) => ({
-        ...item,
-        entityType: item.entityType as "team" | "event",
-      }));
-    } catch {
-      return null;
+  @Get("search/more") async searchMore(@Query() query: SearchQuery, @Req() req: AuthRequest) {
+    await this.limit(req);
+    const scope = await this.access.scope(req.viewer!);
+    if (!scope) {
+      return { results: (await this.metadata.search(query.q)).results };
     }
+    const found = await this.access.withinPlan(
+      scope,
+      await this.metadata.searchWithLeagues(query.q),
+    );
+    return { results: [...found.teams, ...found.events] };
+  }
+  /** Which of these leagues the viewer's plan includes, to filter what a browser read from Hub. */
+  @Get("allowed") async allowed(@Query() query: AllowedQuery, @Req() req: AuthRequest) {
+    await this.auth.rate(`catalog-search:${req.viewer!.id}`, 300, 60);
+    const scope = await this.access.scope(req.viewer!);
+    return { all: !scope, leagues: await this.access.allowed(scope, query.leagues) };
   }
   @Get("leagues") async leagues(@Query() query: CatalogPage, @Req() req: AuthRequest) {
     await this.limit(req);
