@@ -35,6 +35,8 @@ const ROUTES = {
   // for the caller; lists among them are checked below for other environments' data.
   content: [
     "GET catalog/search",
+    "GET catalog/search/more",
+    "GET catalog/allowed",
     "GET catalog/leagues",
     "GET catalog/leagues/{id}",
     "GET catalog/leagues/{id}/seasons",

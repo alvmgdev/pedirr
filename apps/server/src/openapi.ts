@@ -538,8 +538,19 @@ const responses: Record<string, Schema> = {
   "PATCH reseller/clients/{id}": ref("PublicUser"),
   "POST reseller/clients/{id}/password": ref("Ok"),
   "PATCH admin/policies": ref("AccessPolicy"),
-  // `partial`: Hub's part is missing (slower than two seconds, or failing); asking again shortly may find more.
-  "GET catalog/search": { allOf: [ref("MetadataSearch"), object({ partial: boolean })] },
+  // `similar`: nothing holds the words, so these names resemble them. `limited`: kinds that may
+  // have more matches than are returned.
+  "GET catalog/search": {
+    allOf: [
+      ref("MetadataSearch"),
+      object({ similar: boolean, limited: array(enumeration("league", "team", "event")) }),
+    ],
+  },
+  "GET catalog/search/more": object({ results: array(ref("MetadataItem")) }),
+  "GET catalog/allowed": object({
+    all: boolean,
+    leagues: array(object({ id: string, shortId: nullable(string) })),
+  }),
   "GET catalog/leagues": ref("MetadataPage"),
   "GET catalog/leagues/{id}": ref("MetadataItem"),
   "GET catalog/leagues/{id}/seasons": ref("MetadataPage"),

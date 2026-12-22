@@ -6,7 +6,7 @@ import { userAccess } from "../plans";
 import { LeagueSearch, MetadataItem, MetadataPage, MetadataSearch } from "./provider";
 import { MetadataProvider } from "./provider";
 import { leagueItem } from "./copy";
-import { likeness, matches, phrase, similarly } from "./query";
+import { likeness, matches, phrase, SEARCH_LIMIT, similarly } from "./query";
 import { searchKey } from "./text";
 
 /** What a user on a plan may see: league grants by Hub ID and sport grants by Hub sport ID. */
@@ -120,6 +120,16 @@ export class CatalogAccess {
     );
     return { events, teams };
   }
+  /** The given leagues, by Hub ID or short ID, that the index knows and the plan includes. */
+  async allowed(scope: PlanScope | null, ids: string[]) {
+    const leagues = await this.infrastructure.db.hubLeague.findMany({
+      where: { OR: [{ id: { in: ids } }, { shortId: { in: ids } }] },
+      select: { id: true, shortId: true, sportId: true },
+    });
+    return leagues
+      .filter((league) => this.includes(scope, league))
+      .map(({ id, shortId }) => ({ id, shortId }));
+  }
   /** Leagues of the index matching a search; every league without a plan. See Schedule.search. */
   async searchLeagues(
     scope: PlanScope | null,
@@ -144,7 +154,7 @@ export class CatalogAccess {
                   : Prisma.empty
               }
             ORDER BY ${similar ? likeness(text, key) : phrase(text, key)}, length("name"), "name"
-            LIMIT 20`,
+            LIMIT ${SEARCH_LIMIT}`,
         );
     return {
       query,

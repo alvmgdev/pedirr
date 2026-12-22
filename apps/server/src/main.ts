@@ -30,6 +30,8 @@ async function bootstrap() {
     helmet({
       contentSecurityPolicy: {
         directives: {
+          // Browsers ask Hub for events outside Pedirr's copy (apps/web/src/hub.ts).
+          connectSrc: ["'self'", "https://sportarr.net"],
           imgSrc: ["'self'", "data:", "https:", "http:"],
           upgradeInsecureRequests: null,
         },

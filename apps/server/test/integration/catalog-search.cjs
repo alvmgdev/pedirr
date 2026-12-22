@@ -116,6 +116,11 @@ async function main() {
     assert.equal((await search(null, "real madird", true)).teams[0], "rm");
     assert.deepEqual((await access.searchLeagues(null, "champoins", true)).results[0].id, "cup");
     assert.deepEqual(await search(null, "zzzzqqq", true), { teams: [], events: [] });
+    // Swapped letters are found even where few trigrams are left in common.
+    assert.deepEqual((await search(null, "byaern munihc", true)).teams, ["bay"]);
+    // Each word must resemble something: sharing one of them is not enough.
+    assert.deepEqual(await search(null, "madrid bowling", true), { teams: [], events: [] });
+    assert.deepEqual(await search(null, "madird 300", true), { teams: [], events: [] });
     // The lower likeness lasted for those searches only.
     const [{ threshold }] = await db.$queryRaw`
       SELECT current_setting('pg_trgm.word_similarity_threshold') AS threshold`;
