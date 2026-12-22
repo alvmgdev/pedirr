@@ -10,9 +10,9 @@ export const SEARCH_LIMIT = 30;
  * search path, so its function and operator are named in full.
  */
 const words = (key: string) => key.split(" ").slice(0, 10);
-/** One or two letters are in almost every name, so they must start a word; more may be anywhere. */
+/** Up to three letters turn up inside many names ("Steinbach"), so they must start a word. */
 const holds = (column: Prisma.Sql, word: string) =>
-  word.length < 3
+  word.length < 4
     ? Prisma.sql`(${column} LIKE ${`${word}%`} OR ${column} LIKE ${`% ${word}%`})`
     : Prisma.sql`${column} LIKE ${`%${word}%`}`;
 
@@ -42,16 +42,25 @@ export const matches = (column: Prisma.Sql, key: string, similar: boolean) =>
     words(key).map((word) => (similar ? resembles : holds)(column, word)),
     " AND ",
   )})`;
-/** Sorts an exact name first, then names starting with the query, then those holding it whole. */
+/** Sorts an exact name first, then names holding the query as whole words, then the rest. */
 export const phrase = (column: Prisma.Sql, key: string) => Prisma.sql`CASE
   WHEN ${column} = ${key} OR ${column} LIKE ${`${key} ,%`} THEN 0
-  WHEN ${column} LIKE ${`${key} %`} THEN 1
-  WHEN ' ' || ${column} || ' ' LIKE ${`% ${key} %`} THEN 2
-  WHEN ${column} LIKE ${`%${key}%`} THEN 3
-  ELSE 4 END`;
-/** Sorts the closest names first. */
-export const likeness = (column: Prisma.Sql, key: string) =>
-  Prisma.sql`public.word_similarity(${key}, ${column}) DESC`;
+  WHEN ' ' || ${column} || ' ' LIKE ${`% ${key} %`} THEN 1
+  WHEN ${column} LIKE ${`%${key}%`} THEN 2
+  ELSE 3 END`;
+/** Sorts names holding every word, but for swapped letters, first; then the closest. */
+export const likeness = (column: Prisma.Sql, key: string) => Prisma.sql`
+  (${Prisma.join(
+    words(key).map(
+      (word) => Prisma.sql`${column} LIKE ANY(${[word, ...swaps(word)].map((one) => `%${one}%`)})`,
+    ),
+    " AND ",
+  )}) DESC, public.word_similarity(${key}, ${column}) DESC`;
+/**
+ * Hub's short IDs ("lg-000007", "tm-000125") follow the order in which it took leagues and teams
+ * in, the major ones first, so they settle which of several is most likely meant.
+ */
+export const importance = (shortId: Prisma.Sql) => Prisma.sql`${shortId} ASC NULLS LAST`;
 
 /** Runs a search; one for similar names lowers the likeness asked for, for that search only. */
 export function similarly<T>(
