@@ -29,7 +29,7 @@ async function main() {
       removeOnFail: { age: 604800 },
     },
   });
-  const metadata = new HubProvider(infrastructure);
+  const metadata = new HubProvider(infrastructure, { background: true });
   const fulfillment = new Fulfillment(
     infrastructure,
     metadata,

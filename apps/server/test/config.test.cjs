@@ -51,7 +51,7 @@ test("the reported version is the package version", () => {
   assert.match(appVersion, /^\d+\.\d+\.\d+(-[\w.]+)?$/);
 });
 
-test("the Hub budget defaults to 20 calls a minute and rejects nonsense", () => {
+test("the Hub budget defaults to 60 calls a minute and rejects nonsense", () => {
   const { hubBudget, hubTimings } = require("../dist/config");
   // The lock outlasts the call and the others wait just past it, whatever the timeout.
   assert.deepEqual(hubTimings(undefined), { timeoutMs: 20000, lockSeconds: 25, waitMs: 21000 });
@@ -61,8 +61,9 @@ test("the Hub budget defaults to 20 calls a minute and rejects nonsense", () => 
   for (const bad of ["0", "121", "2.5", "ten"]) {
     assert.throws(() => hubTimings(bad), /HUB_TIMEOUT_SECONDS/);
   }
-  assert.equal(hubBudget(undefined), 20);
-  assert.equal(hubBudget("60"), 60);
+  assert.equal(hubBudget(undefined), 60);
+  assert.equal(hubBudget(""), 60);
+  assert.equal(hubBudget("20"), 20);
   for (const value of ["0", "1001", "1.5", "lots"]) {
     assert.throws(() => hubBudget(value), /HUB_REQUESTS_PER_MINUTE/);
   }

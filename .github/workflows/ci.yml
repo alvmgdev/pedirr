@@ -56,6 +56,7 @@ jobs:
       - run: node apps/server/test/integration/plans.cjs
       - run: node apps/server/test/integration/catalog.cjs
       - run: node apps/server/test/integration/schedule.cjs
+      - run: node apps/server/test/integration/hub.cjs
       - run: node apps/server/test/integration/tenants.cjs
       - run: node apps/server/test/integration/environments.cjs
       - run: node apps/server/test/integration/resellers.cjs

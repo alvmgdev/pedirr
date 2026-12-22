@@ -7,23 +7,25 @@ const originalFetch = global.fetch;
 afterEach(() => {
   global.fetch = originalFetch;
 });
-function fixture() {
+/** Just enough Redis for the Hub client; budgets are tested against a real one (hub.cjs). */
+function fixture(options) {
   const data = new Map();
-  let count = 0;
   const redis = {
-    get: async (key) => data.get(key),
+    get: async (key) => data.get(key) ?? null,
     del: async (key) => data.delete(key),
-    ttl: async (key) => (key.endsWith("cooldown") ? Number(data.get(key) ?? -2) : 60),
-    set: async (key, value, _, __, nx) => {
+    ttl: async (key) => (data.has(key) ? Number(data.get(key)) : -2),
+    incr: async (key) => data.set(key, Number(data.get(key) ?? 0) + 1).get(key),
+    expire: async () => 1,
+    set: async (key, value, _, seconds, nx) => {
       if (nx && data.has(key)) {
         return null;
       }
-      data.set(key, value);
+      data.set(key, key.endsWith(":pause") ? seconds : value);
       return "OK";
     },
-    eval: async (script, _, key, value) => {
-      if (key.endsWith(":budget")) {
-        return ++count;
+    eval: async (script, keys, key, value) => {
+      if (key.includes(":budget:")) {
+        return 0;
       }
       if (key.endsWith(":cooldown")) {
         data.set(key, value);
@@ -35,7 +37,15 @@ function fixture() {
       return 1;
     },
   };
-  return { provider: new HubProvider({ redis }), data, redis };
+  /** Makes everything cached so far old, as if its time had passed. */
+  const age = () => {
+    for (const [key, value] of data) {
+      if (/^pedirr:hub:v2:[a-f0-9]+$/.test(key)) {
+        data.set(key, JSON.stringify({ ...JSON.parse(value), freshUntil: 0 }));
+      }
+    }
+  };
+  return { provider: new HubProvider({ redis }, options), data, redis, age };
 }
 /** Catalog access for viewers without a restrictive plan. */
 const unrestricted = { scope: async () => null, includes: () => true };
@@ -229,11 +239,12 @@ test("empty upcoming scans are bounded and do not report false exhaustion", asyn
 
 test("background copies leave most of the Hub budget to people", () => {
   const { backgroundDelayMs } = require("../dist/jobs/paged-sync");
-  // The default budget of 20 calls a minute allows 6 background calls: one every 10 seconds.
+  // A budget of 20 calls a minute allows copies 6 of them: one every 10 seconds.
   assert.equal(backgroundDelayMs(20), 10000);
   assert.equal(backgroundDelayMs(1), 60000);
-  // Never faster than one call every 3 seconds, however large the budget.
-  assert.equal(backgroundDelayMs(1000), 3000);
+  // Never faster than 500 calls an hour, however large the budget per minute.
+  assert.equal(backgroundDelayMs(60), 7200);
+  assert.equal(backgroundDelayMs(1000), 7200);
 });
 
 test("Hub's league-aware search reads events with their league and teams with theirs", async () => {
@@ -321,4 +332,102 @@ test("Hub failures say whether Hub timed out, was unreachable or answered with a
     "upstream",
     502,
   ]);
+});
+
+test("league-aware searches are served from the cache when repeated", async () => {
+  const { provider } = fixture();
+  let calls = 0;
+  global.fetch = async (url) => {
+    calls++;
+    return Response.json({
+      data: {
+        search: String(url).includes("/event/")
+          ? [{ hubId: "e", strEvent: "Sevilla vs Betis", idLeague: "lg-1" }]
+          : [{ hubId: "t", strTeam: "Sevilla", strLeague: "La Liga" }],
+      },
+    });
+  };
+  const first = await provider.searchWithLeagues("sevilla");
+  assert.deepEqual(await provider.searchWithLeagues("sevilla"), first);
+  assert.equal(first.events[0].name, "Sevilla vs Betis");
+  assert.equal(calls, 2);
+});
+
+test("people get the last known answer when Hub fails or is slow, and the next read is fresh", async () => {
+  const { provider, data, age } = fixture({ staleWaitMs: 30, personWaitMs: 60 });
+  global.fetch = async () => Response.json({ id: "ufc", name: "Old name" });
+  await provider.league("ufc");
+  age();
+  global.fetch = async () => new Response("", { status: 502 });
+  assert.equal((await provider.league("ufc")).name, "Old name");
+  // Slow: the old answer comes at once, and the call goes on and replaces it.
+  global.fetch = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    return Response.json({ id: "ufc", name: "New name" });
+  };
+  const started = Date.now();
+  assert.equal((await provider.league("ufc")).name, "Old name");
+  assert.ok(Date.now() - started < 110);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal((await provider.league("ufc")).name, "New name");
+  // Hub saying it is gone is an answer: the old one is neither shown nor kept.
+  age();
+  global.fetch = async () => new Response("", { status: 404 });
+  await assert.rejects(
+    provider.league("ufc"),
+    (error) => error.getResponse().code === "METADATA_NOT_FOUND",
+  );
+  assert.equal([...data.keys()].filter((key) => key.includes(":v2:")).length, 0);
+});
+
+test("with nothing to show, a person waits a bounded time and the answer is kept", async () => {
+  const { provider } = fixture({ personWaitMs: 40 });
+  global.fetch = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    return Response.json({ id: "ufc", name: "UFC" });
+  };
+  await assert.rejects(provider.league("ufc"), (error) => {
+    const { reason, retryAfterSeconds } = error.getResponse();
+    return reason === "timeout" && retryAfterSeconds === 3;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  global.fetch = async () => assert.fail("already cached");
+  assert.equal((await provider.league("ufc")).name, "UFC");
+});
+
+test("background work never acts on an old answer", async () => {
+  const { provider, redis, age } = fixture();
+  global.fetch = async () => Response.json({ id: "ev", name: "Final" });
+  await provider.event("ev");
+  age();
+  global.fetch = async () => new Response("", { status: 502 });
+  await assert.rejects(
+    new HubProvider({ redis }, { background: true }).event("ev"),
+    (error) => error.getResponse().reason === "upstream",
+  );
+});
+
+test("after three failures in a row Hub is left alone, and a success starts the count again", async () => {
+  const { provider, data } = fixture();
+  let calls = 0;
+  const fail = async () => {
+    calls++;
+    return new Response("", { status: 503 });
+  };
+  global.fetch = fail;
+  await assert.rejects(provider.league("a"));
+  await assert.rejects(provider.league("b"));
+  global.fetch = async () => Response.json({ id: "c", name: "C" });
+  await provider.league("c");
+  global.fetch = fail;
+  await assert.rejects(provider.league("d"));
+  await assert.rejects(provider.league("e"));
+  assert.equal(data.has("pedirr:hub:pause"), false);
+  await assert.rejects(provider.league("f"));
+  assert.equal(calls, 5);
+  await assert.rejects(
+    provider.league("g"),
+    (error) => error.getResponse().retryAfterSeconds === 30,
+  );
+  assert.equal(calls, 5);
 });
