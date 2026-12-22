@@ -71,6 +71,14 @@ export function Discover({ user }: { user: User }) {
       setText(query);
     }
   }, [query]);
+  const leave = (view: string) => {
+    // A search empties the field once the address has changed, so going back at once finds both
+    // still together.
+    if (!query) {
+      setText("");
+    }
+    setParams({ view });
+  };
   const found = useCatalogSearch(query);
   const path = `/catalog/leagues?page=${page}`;
   const schedule = !query && mode !== "leagues";
@@ -156,9 +164,7 @@ export function Discover({ user }: { user: User }) {
               <button
                 className={!query && mode === "upcoming" ? "selected" : ""}
                 onClick={() => {
-                  applied.current = "";
-                  setText("");
-                  setParams({ view: "upcoming" });
+                  leave("upcoming");
                 }}
               >
                 {t("upcoming")}
@@ -166,9 +172,7 @@ export function Discover({ user }: { user: User }) {
               <button
                 className={!query && mode === "leagues" ? "selected" : ""}
                 onClick={() => {
-                  applied.current = "";
-                  setText("");
-                  setParams({ view: "leagues" });
+                  leave("leagues");
                 }}
               >
                 {t("leagues")}
