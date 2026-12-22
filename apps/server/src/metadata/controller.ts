@@ -14,8 +14,8 @@ import {
   ValidateIf,
 } from "class-validator";
 import { AuthRequest, AuthService } from "../auth";
-import { Infrastructure } from "../infrastructure";
-import { LeagueSearch, MetadataProvider, MetadataSearch } from "./provider";
+import { Infrastructure, logger } from "../infrastructure";
+import { MetadataProvider, MetadataSearch } from "./provider";
 import { CatalogAccess, PlanScope } from "./access";
 import { Schedule } from "./schedule";
 import { planNotAllowed } from "../plans";
@@ -118,39 +118,47 @@ export class CatalogController {
         results.push(item);
       }
     }
-    // `partial`: Hub had not answered yet, so asking again in a moment may find more.
-    return { query: query.q, total: results.length, results, partial: remote === undefined };
+    // How searches feel in production. Never what was searched, which may say who somebody is.
+    logger.info(
+      {
+        ms: Date.now() - started,
+        hub: remote === undefined ? "late" : remote === null ? "failed" : "answered",
+        local: leagues.results.length + local.length,
+        results: results.length,
+      },
+      "Catalog search",
+    );
+    // `partial`: Hub's part is missing, so asking again in a moment may find more.
+    return { query: query.q, total: results.length, results, partial: !remote };
   }
   /**
    * Hub's part of a search. Without a plan its main search; on a plan its league-aware search
-   * (the main one does not say which league a result belongs to), kept to the plan. Never fails:
-   * Hub being busy or down only loses its part.
+   * (the main one does not say which league a result belongs to), kept to the plan. Never throws:
+   * Hub being busy or down only loses its part, which is then null.
    */
-  private async hubSearch(scope: PlanScope | null, query: string): Promise<SearchResult[]> {
+  private async hubSearch(scope: PlanScope | null, query: string): Promise<SearchResult[] | null> {
     try {
       if (!scope) {
         return (await this.metadata.search(query)).results;
       }
-      const found = await this.access.withinPlan(scope, await this.searchWithLeagues(query));
+      const found = await this.access.withinPlan(
+        scope,
+        await this.metadata.searchWithLeagues(query),
+      );
       return [...found.teams, ...found.events].map((item) => ({
         ...item,
         entityType: item.entityType as "team" | "event",
       }));
     } catch {
-      return [];
-    }
-  }
-  private async searchWithLeagues(query: string): Promise<LeagueSearch> {
-    try {
-      return await this.metadata.searchWithLeagues(query);
-    } catch {
-      return { events: [], teams: [] };
+      return null;
     }
   }
   @Get("leagues") async leagues(@Query() query: CatalogPage, @Req() req: AuthRequest) {
     await this.limit(req);
     const scope = await this.access.scope(req.viewer!);
-    return scope ? this.access.leaguePage(scope, query.page) : this.metadata.leagues(query.page);
+    return scope || (await this.access.leaguesReady())
+      ? this.access.leaguePage(scope, query.page)
+      : this.metadata.leagues(query.page);
   }
   @Get("leagues/:id") async league(@Param() params: CatalogIdentifier, @Req() req: AuthRequest) {
     await this.limit(req);
