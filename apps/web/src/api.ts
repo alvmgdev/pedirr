@@ -4,8 +4,13 @@ export const client = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 60000,
+      // Only a short wait is worth making on somebody's behalf; otherwise say so at once and let
+      // them decide when to try again.
       retry: (attempt, error) =>
-        error instanceof ApiError && error.code === "METADATA_BUSY" && attempt < 2,
+        error instanceof ApiError &&
+        error.code === "METADATA_BUSY" &&
+        (error.retryAfterSeconds ?? 10) <= 5 &&
+        attempt < 1,
       retryDelay: (_attempt, error) =>
         error instanceof ApiError ? Math.max(1000, (error.retryAfterSeconds ?? 10) * 1000) : 1000,
       refetchOnWindowFocus: false,
