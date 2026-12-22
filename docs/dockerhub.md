@@ -178,6 +178,7 @@ Migrations run automatically before the API and worker start.
 - Set `HUB_REQUESTS_PER_MINUTE=60` in your `.env`. Removing the line is only enough if you also update `compose.yaml`: older copies of that file fall back to the previous limit of 20.
 - To change how many days are copied for search, add `CATALOG_PAST_DAYS` and `CATALOG_FUTURE_DAYS` to both files, as shown above. The defaults (30 and 90) need nothing.
 - The first copy of events takes a little over an hour in the background, and Pedirr works meanwhile.
+- Browsers now ask `https://sportarr.net` directly for events outside the copy. If your reverse proxy sets its own `Content-Security-Policy`, allow it in `connect-src`; otherwise nothing is needed.
 - With an external PostgreSQL, Pedirr's user must own the database or be allowed to install the `pg_trgm` extension.
 
 ### From 1.x to 2.0
