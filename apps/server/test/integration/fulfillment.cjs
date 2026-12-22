@@ -103,9 +103,16 @@ async function main() {
         }
       },
     };
+    let hubReads = 0;
     const worker = new Fulfillment(
       { db, redis },
-      { league: async () => league, event: async () => event },
+      {
+        league: async () => {
+          hubReads++;
+          return league;
+        },
+        event: async () => event,
+      },
       {
         configuration: async () => ({
           url: "http://sportarr",
@@ -142,10 +149,16 @@ async function main() {
     await worker.run(request.id);
     assert.equal((await db.request.findUnique({ where: { id: request.id } })).status, "AVAILABLE");
     assert.equal((await db.requestEvent.findFirst()).available, true);
+    // While it is available only Sportarr is asked, never Hub; once its file is gone, the request
+    // goes back to approved and Hub is read again.
+    const readsSoFar = hubReads;
+    await worker.run(request.id);
     hasFile = false;
     await worker.run(request.id);
+    assert.equal(hubReads, readsSoFar);
     assert.equal((await db.request.findUnique({ where: { id: request.id } })).status, "APPROVED");
     await worker.run(request.id);
+    assert.equal(hubReads, readsSoFar + 1);
     assert.equal(searches, 1);
     assert.equal(await db.outboxEvent.count({ where: { type: "request.status" } }), 3);
     // A split event with only its Main Card searches each missing part once, together.
