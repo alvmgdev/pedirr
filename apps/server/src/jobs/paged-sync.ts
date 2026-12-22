@@ -4,7 +4,7 @@ import { hubBudget } from "../config";
 import { Infrastructure } from "../infrastructure";
 import { MetadataItem, MetadataPage } from "../metadata/provider";
 
-/** Background copies use at most this share of the Hub budget, leaving the rest to people. */
+/** Copies use at most this share of the Hub budget, leaving the rest to requests and people. */
 const BACKGROUND_SHARE = 0.3;
 const LOCK_SECONDS = 7200;
 /**
@@ -22,13 +22,12 @@ const PACE = "pedirr:index:pace";
 
 export const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
 
-/**
- * Pause between background pages: with the default budget of 20 calls a minute, one call every
- * 10 seconds.
- */
+/** Never faster than 500 pages an hour, to leave requests part of the hourly background budget. */
+const MIN_DELAY_MS = 7200;
+/** Pause between background pages. */
 export function backgroundDelayMs(budget = hubBudget()) {
   const share = Math.max(1, Math.floor(budget * BACKGROUND_SHARE));
-  return Math.max(3000, Math.ceil(60000 / share));
+  return Math.max(MIN_DELAY_MS, Math.ceil(60000 / share));
 }
 
 export type PagedJob = { page?: number; startedAt?: number; slice?: number };

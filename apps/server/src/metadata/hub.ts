@@ -1,12 +1,20 @@
 import {
   BadGatewayException,
+  Inject,
   Injectable,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
 import { Infrastructure, logger } from "../infrastructure";
-import { appVersion, hubBudget, hubTimings } from "../config";
+import {
+  appVersion,
+  HUB_BACKGROUND_SHARE,
+  HUB_REQUESTS_PER_HOUR,
+  hubBudget,
+  hubTimings,
+} from "../config";
 import {
   EventFilters,
   LeagueSearch,
@@ -124,13 +132,56 @@ export function retrySeconds(value: string | null): number {
   return Number.isFinite(delay) ? Math.max(1, delay) : 60;
 }
 
+/**
+ * How long an answer is kept after it stops being fresh, to show it when Hub is slow or fails.
+ * Pages of a date range are not kept: the background copy reads many and stores them itself.
+ */
+const KEEP_SECONDS = 3 * 86400;
+/** How long a person waits for a fresh answer when an older one can be shown instead. */
+const STALE_WAIT_MS = 1000;
+/** How long a person waits when there is nothing to show; the call itself goes on and is cached. */
+const PERSON_WAIT_MS = 5000;
+/** After this many failures in a row, Hub is left alone for a while instead of making people wait. */
+const FAILURES_TO_PAUSE = 3;
+const PAUSE_SECONDS = 30;
+/**
+ * Takes one call from the budgets, or returns the seconds to wait for one. Refused calls take
+ * nothing. Background calls are also counted apart, so they never use what is kept for people.
+ */
+const TAKE_CALL = `
+for i=1,#KEYS do
+  if tonumber(redis.call('GET',KEYS[i]) or '0')>=tonumber(ARGV[i*2-1]) then
+    return math.max(1,redis.call('TTL',KEYS[i]))
+  end
+end
+for i=1,#KEYS do
+  if redis.call('INCR',KEYS[i])==1 then redis.call('EXPIRE',KEYS[i],ARGV[i*2]) end
+end
+return 0`;
+type Entry<T> = { value: T; freshUntil: number };
+export type HubOptions = {
+  /** Background work: waits for fresh answers and is held to its share of the budgets. */
+  background?: boolean;
+  staleWaitMs?: number;
+  personWaitMs?: number;
+};
+
 @Injectable()
 export class HubProvider extends MetadataProvider {
-  private readonly budget: number;
+  private readonly budget = hubBudget();
   private readonly timings = hubTimings();
-  constructor(private readonly infrastructure: Infrastructure) {
+  private readonly options: Required<HubOptions>;
+  constructor(
+    private readonly infrastructure: Infrastructure,
+    @Optional() @Inject("HUB_OPTIONS") options?: HubOptions,
+  ) {
     super();
-    this.budget = hubBudget();
+    this.options = {
+      background: false,
+      staleWaitMs: STALE_WAIT_MS,
+      personWaitMs: PERSON_WAIT_MS,
+      ...options,
+    };
   }
   private unavailable(seconds: number, reason = "upstream", status?: number) {
     return new ServiceUnavailableException({
@@ -141,11 +192,34 @@ export class HubProvider extends MetadataProvider {
       ...(status ? { status } : {}),
     });
   }
+  /** What is cached, fresh or not. It was checked when stored, so it is not parsed again. */
+  private async cached<T>(key: string): Promise<Entry<T> | undefined> {
+    const raw = await this.infrastructure.redis.get(key);
+    if (!raw) {
+      return undefined;
+    }
+    try {
+      const entry = JSON.parse(raw) as Entry<T>;
+      if (typeof entry.freshUntil === "number" && entry.value !== undefined) {
+        return entry;
+      }
+    } catch {
+      // Unreadable: dropped below.
+    }
+    await this.infrastructure.redis.del(key);
+    return undefined;
+  }
+  /**
+   * A fresh cached answer, or Hub's. People never wait long: when Hub is slow, fails or may not be
+   * called, they get the last known answer, and the call goes on so the next read finds it.
+   * Background work decides what Sportarr downloads, so it only takes fresh answers.
+   */
   private async read<T>(
     path: string,
     query: Record<string, string | number | undefined>,
     parse: (value: unknown) => T,
     ttl = 300,
+    keep = KEEP_SECONDS,
   ): Promise<T> {
     // Paths starting with "/" are outside the public API (Hub's TheSportsDB-compatible search).
     const url = new URL(
@@ -158,19 +232,96 @@ export class HubProvider extends MetadataProvider {
         url.searchParams.set(key, String(value));
       }
     }
-    const key = `pedirr:hub:v1:${createHash("sha256").update(url.href).digest("hex")}`;
-    const redis = this.infrastructure.redis;
-    const cached = await redis.get(key);
-    if (cached) {
-      try {
-        return parse(JSON.parse(cached));
-      } catch {
-        await redis.del(key);
-      }
+    const key = `pedirr:hub:v2:${createHash("sha256").update(url.href).digest("hex")}`;
+    const entry = await this.cached<T>(key);
+    if (entry && entry.freshUntil > Date.now()) {
+      return entry.value;
     }
+    const answer = this.fetch(url, key, parse, ttl, keep);
+    if (this.options.background) {
+      return answer;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        answer,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(this.unavailable(3, "timeout")),
+            entry ? this.options.staleWaitMs : this.options.personWaitMs,
+          );
+        }),
+      ]);
+    } catch (error) {
+      // Hub saying that something no longer exists is an answer, not a failure.
+      if (!entry || error instanceof NotFoundException) {
+        throw error;
+      }
+      return entry.value;
+    } finally {
+      clearTimeout(timer);
+      // Nobody may be waiting any more when it fails.
+      answer.catch(() => {});
+    }
+  }
+  /** Why Hub may not be called now: it asked to wait, or it has just failed several times. */
+  private async refusal() {
+    const redis = this.infrastructure.redis;
     const cooldown = await redis.ttl("pedirr:hub:cooldown");
     if (cooldown > 0) {
-      throw this.unavailable(cooldown, "upstream_limit");
+      return this.unavailable(cooldown, "upstream_limit");
+    }
+    const pause = await redis.ttl("pedirr:hub:pause");
+    return pause > 0 ? this.unavailable(pause, "upstream") : undefined;
+  }
+  private async takeCall() {
+    const minute = this.budget;
+    const hour = HUB_REQUESTS_PER_HOUR;
+    const share = (limit: number) => Math.max(1, Math.floor(limit * HUB_BACKGROUND_SHARE));
+    const budgets: [string, number, number][] = [
+      ["pedirr:hub:budget:minute", minute, 60],
+      ["pedirr:hub:budget:hour", hour, 3600],
+      ...(this.options.background
+        ? ([
+            ["pedirr:hub:budget:background:minute", share(minute), 60],
+            ["pedirr:hub:budget:background:hour", share(hour), 3600],
+          ] as [string, number, number][])
+        : []),
+    ];
+    const wait = Number(
+      await this.infrastructure.redis.eval(
+        TAKE_CALL,
+        budgets.length,
+        ...budgets.map(([key]) => key),
+        ...budgets.flatMap(([, limit, seconds]) => [limit, seconds]),
+      ),
+    );
+    if (wait > 0) {
+      throw this.unavailable(wait, "local_limit");
+    }
+  }
+  /** Counts a failed call; several in a row pause every call for a while. */
+  private async failed() {
+    const redis = this.infrastructure.redis;
+    const failures = await redis.incr("pedirr:hub:failures");
+    await redis.expire("pedirr:hub:failures", 120);
+    if (failures >= FAILURES_TO_PAUSE) {
+      await redis.set("pedirr:hub:pause", "1", "EX", PAUSE_SECONDS);
+      logger.warn({ upstream: "hub", failures, seconds: PAUSE_SECONDS }, "Hub calls paused");
+    }
+  }
+  /** Calls Hub once for all identical reads in progress, across replicas, and caches its answer. */
+  private async fetch<T>(
+    url: URL,
+    key: string,
+    parse: (value: unknown) => T,
+    ttl: number,
+    keep: number,
+  ): Promise<T> {
+    const redis = this.infrastructure.redis;
+    const refused = await this.refusal();
+    if (refused) {
+      throw refused;
     }
     const lock = key + ":lock";
     const owner = randomUUID();
@@ -179,43 +330,26 @@ export class HubProvider extends MetadataProvider {
       const deadline = Date.now() + this.timings.waitMs;
       while (Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 100));
-        const shared = await redis.get(key);
-        if (shared) {
-          try {
-            return parse(JSON.parse(shared));
-          } catch {
-            await redis.del(key);
-          }
+        const shared = await this.cached<T>(key);
+        if (shared && shared.freshUntil > Date.now()) {
+          return shared.value;
         }
-        const waitingCooldown = await redis.ttl("pedirr:hub:cooldown");
-        if (waitingCooldown > 0) {
-          throw this.unavailable(waitingCooldown, "upstream_limit");
+        const stopped = await this.refusal();
+        if (stopped) {
+          throw stopped;
         }
         if (!(await redis.get(lock))) {
-          return this.read(path, query, parse, ttl);
+          return this.fetch(url, key, parse, ttl, keep);
         }
       }
       throw this.unavailable(1, "in_flight");
     }
     try {
-      const settled = await redis.get(key);
-      if (settled) {
-        try {
-          return parse(JSON.parse(settled));
-        } catch {
-          await redis.del(key);
-        }
+      const settled = await this.cached<T>(key);
+      if (settled && settled.freshUntil > Date.now()) {
+        return settled.value;
       }
-      const allowed = Number(
-        await redis.eval(
-          `local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],60) end; return n`,
-          1,
-          "pedirr:hub:budget",
-        ),
-      );
-      if (allowed > this.budget) {
-        throw this.unavailable(await redis.ttl("pedirr:hub:budget"), "local_limit");
-      }
+      await this.takeCall();
       let response: Response;
       try {
         response = await fetch(url, {
@@ -224,6 +358,7 @@ export class HubProvider extends MetadataProvider {
           headers: { Accept: "application/json", "User-Agent": `Pedirr/${appVersion}` },
         });
       } catch (error) {
+        await this.failed();
         // A slow Hub and an unreachable one need different responses from whoever reads the log.
         throw this.unavailable(
           10,
@@ -242,23 +377,27 @@ export class HubProvider extends MetadataProvider {
         throw this.unavailable(seconds, "upstream_limit");
       }
       if (response.status === 404) {
+        await redis.del(key);
         throw new NotFoundException({ code: "METADATA_NOT_FOUND", message: "Content not found" });
       }
       if (!response.ok) {
         logger.warn({ upstream: "hub", status: response.status }, "Metadata request failed");
+        await this.failed();
         throw this.unavailable(10, "upstream", response.status);
       }
-      let parsed: T;
+      let value: T;
       try {
-        parsed = parse(await response.json());
+        value = parse(await response.json());
       } catch {
         throw new BadGatewayException({
           code: "METADATA_INVALID",
           message: "Metadata provider returned an unexpected response",
         });
       }
-      await redis.set(key, JSON.stringify(parsed), "EX", ttl);
-      return parsed;
+      const entry: Entry<T> = { value, freshUntil: Date.now() + ttl * 1000 };
+      await redis.set(key, JSON.stringify(entry), "EX", ttl + keep);
+      await redis.del("pedirr:hub:failures");
+      return value;
     } finally {
       await redis.eval(
         `if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end; return 0`,
@@ -316,6 +455,7 @@ export class HubProvider extends MetadataProvider {
       { ...filters, page_size: pageSize, order },
       parsePage,
       filters.season ? 3600 : 120,
+      filters.from || filters.to ? 0 : KEEP_SECONDS,
     );
   }
   event(id: string) {

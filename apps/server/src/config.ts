@@ -17,12 +17,20 @@ export function required(name: string): string {
 
 /** Calls a minute Pedirr allows itself to Sportarr Hub, shared by the whole installation. */
 export function hubBudget(raw = process.env.HUB_REQUESTS_PER_MINUTE): number {
-  const value = Number(raw ?? 20);
+  const value = Number(raw === undefined || raw === "" ? 60 : raw);
   if (!Number.isSafeInteger(value) || value < 1 || value > 1000) {
     throw new Error("Invalid HUB_REQUESTS_PER_MINUTE");
   }
   return value;
 }
+
+/**
+ * Calls an hour Pedirr allows itself, whatever the budget per minute: Hub documents 2,000 an hour
+ * for each address, so this leaves some room.
+ */
+export const HUB_REQUESTS_PER_HOUR = 1500;
+/** The part of both budgets background work may use; the rest is always there for people. */
+export const HUB_BACKGROUND_SHARE = 0.5;
 
 /**
  * How long a Hub call may take before Pedirr gives up, and the two times tied to it: the lock
