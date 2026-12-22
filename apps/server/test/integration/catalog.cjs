@@ -299,10 +299,7 @@ async function main() {
       const found = await controller.search({ q: "nba" }, as(viewer));
       assert.deepEqual(
         found.results.map((item) => [item.entityType, item.name]),
-        [
-          ["league", "NBA"],
-          ["league", "WNBA"],
-        ],
+        [["league", "NBA"]],
       );
       assert.deepEqual([found.similar, found.limited], [false, []]);
       const more = await controller.searchMore({ q: "nba" }, as(viewer));
@@ -396,7 +393,7 @@ async function main() {
     await db.plan.update({ where: { id: plan.id }, data: { allContent: true } });
     assert.deepEqual(
       (await controller.search({ q: "nba" }, as(fighter))).results.map((item) => item.name),
-      ["NBA", "WNBA"],
+      ["NBA"],
     );
     console.log(
       "Catalog integration passed: paged league index with lock and cleanup, search that never asks Hub, plan-limited search and Hub results (league index and Hub's league-aware search) and league list, refusals for leagues, seasons and events outside the plan, Hub fallback for unindexed leagues, filtered team events, schedule and popular leagues, unrestricted viewers.",

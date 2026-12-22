@@ -2,7 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { Infrastructure } from "../infrastructure";
 import { teamItem } from "./copy";
-import { likeness, matches, phrase, SEARCH_LIMIT, similarly } from "./query";
+import { importance, likeness, matches, phrase, SEARCH_LIMIT, similarly } from "./query";
 import { searchKey } from "./text";
 import { MetadataItem, MetadataPage, MetadataProvider, MetadataSearch } from "./provider";
 
@@ -217,10 +217,8 @@ export class Schedule {
               : Prisma.empty
           }
         ORDER BY ${similar ? likeness(Prisma.sql`t."searchText"`, key) : phrase(Prisma.sql`t."searchText"`, key)},
-          -- The teams that play most around now before youth sides and those that no longer play.
-          (SELECT count(*) FROM "HubEvent" e WHERE e."homeTeamId" = t."id")
-            + (SELECT count(*) FROM "HubEvent" e WHERE e."awayTeamId" = t."id") DESC,
-          length(t."name"), t."name", t."id"
+          -- Teams playing around now before those that no longer do, and the major ones first.
+          ${plays(Prisma.empty)} DESC, ${importance(Prisma.sql`t."shortId"`)}, t."id"
         LIMIT ${SEARCH_LIMIT}`;
       return rows.map((row) => ({ ...teamItem(row), entityType: "team" as const }));
     });

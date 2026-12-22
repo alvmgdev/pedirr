@@ -6,7 +6,7 @@ import { userAccess } from "../plans";
 import { LeagueSearch, MetadataItem, MetadataPage, MetadataSearch } from "./provider";
 import { MetadataProvider } from "./provider";
 import { leagueItem } from "./copy";
-import { likeness, matches, phrase, SEARCH_LIMIT, similarly } from "./query";
+import { importance, likeness, matches, phrase, SEARCH_LIMIT, similarly } from "./query";
 import { searchKey } from "./text";
 
 /** What a user on a plan may see: league grants by Hub ID and sport grants by Hub sport ID. */
@@ -153,7 +153,7 @@ export class CatalogAccess {
                       OR "sportId" = ANY(${[...scope.sports]}))`
                   : Prisma.empty
               }
-            ORDER BY ${similar ? likeness(text, key) : phrase(text, key)}, length("name"), "name"
+            ORDER BY ${similar ? likeness(text, key) : phrase(text, key)}, ${importance(Prisma.sql`"shortId"`)}, "id"
             LIMIT ${SEARCH_LIMIT}`,
         );
     return {

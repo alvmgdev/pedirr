@@ -107,9 +107,12 @@ async function main() {
     assert.deepEqual((await search(null, "champions madrid")).events, ["soon"]);
     // Teams called exactly that first, the one that plays most before the others.
     assert.deepEqual((await search(null, "real madrid")).teams, ["rm", "rmb", "rmj"]);
-    // One or two letters must start a word.
+    // Major teams, which Hub numbered first, go before others that match as well.
+    assert.deepEqual((await search(null, "madrid")).teams.slice(0, 2), ["atm", "rm"]);
+    // Up to three letters must start a word.
     assert.deepEqual((await search(null, "re")).teams.sort(), ["rm", "rmb", "rmj"]);
     assert.deepEqual((await search(null, "id")).teams, []);
+    assert.deepEqual((await search(null, "rid")).teams, []);
     assert.deepEqual(await search(null, "%%"), { teams: [], events: [] });
     // Typing mistakes are found only when asked for similar names.
     assert.deepEqual(await search(null, "real madird"), { teams: [], events: [] });

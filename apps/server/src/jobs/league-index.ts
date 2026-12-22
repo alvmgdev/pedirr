@@ -47,7 +47,10 @@ export function indexLeagues(
           searchText: searchText(
             league.name,
             league.abbreviation,
-            ...(Array.isArray(league.alternateNames) ? league.alternateNames : []),
+            ...(Array.isArray(league.alternateNames) ? league.alternateNames : []).filter(
+              // Hub mixes internal references ("UUID:...") into the alternate names.
+              (name) => !String(name).trim().startsWith("UUID:"),
+            ),
           ),
           syncedAt,
         };
