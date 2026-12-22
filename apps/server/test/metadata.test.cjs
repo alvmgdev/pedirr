@@ -431,3 +431,54 @@ test("after three failures in a row Hub is left alone, and a success starts the 
   );
   assert.equal(calls, 5);
 });
+
+test("search text ignores case, accents and punctuation, and never holds a wildcard", () => {
+  const { searchKey, searchText } = require("../dist/metadata/text");
+  assert.equal(searchKey("  Atlético-Madrid (B) "), "atletico madrid b");
+  assert.equal(searchKey("Łódź", null, "Bodø/Glimt"), "lodz bodo glimt");
+  assert.equal(searchKey("Αλβανία"), "αλβανια");
+  assert.equal(searchKey("100%_\\"), "100");
+  assert.equal(searchKey("%%"), "");
+  assert.equal(searchText("Real Madrid", "MAD"), "real madrid , mad");
+  assert.equal(searchText("UFC"), "ufc ,");
+});
+
+test("the list of every team is read with its other names, and is not cached", async () => {
+  const { provider, data } = fixture();
+  global.fetch = async (url) => {
+    assert.equal(String(url), "https://sportarr.net/api/v2/json/all/teams");
+    return Response.json({
+      list: [
+        {
+          hubId: "t1",
+          hubShortId: "tm-1",
+          strTeam: "APOEL",
+          strAlternate: "APOEL Nicosia, UUID:98821e15",
+          strLeague: "Cyprus First Division",
+          strSport: "Soccer",
+          strBadge: "https://sportarr.net/b.png",
+        },
+        { strTeam: "No Hub ID" },
+      ],
+    });
+  };
+  assert.deepEqual(await provider.allTeams(), [
+    {
+      id: "t1",
+      name: "APOEL",
+      shortId: "tm-1",
+      shortName: null,
+      alternateNames: ["APOEL Nicosia"],
+      leagueName: "Cyprus First Division",
+      sportName: "Soccer",
+      country: null,
+      logoUrl: "https://sportarr.net/b.png",
+    },
+  ]);
+  assert.equal(data.size, 0);
+  global.fetch = async () => Response.json({ list: null });
+  await assert.rejects(
+    provider.allTeams(),
+    (error) => error.getResponse().code === "METADATA_INVALID",
+  );
+});

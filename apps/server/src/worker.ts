@@ -6,6 +6,7 @@ import Redis from "ioredis";
 import { HttpException } from "@nestjs/common";
 import { required, searchRetrySeconds } from "./config";
 import { Infrastructure, logger } from "./infrastructure";
+import { TEAM_INDEX_JOB, teamIndexStale } from "./jobs/team-index";
 import { HubProvider } from "./metadata/hub";
 import { SportarrSettings } from "./settings/sportarr";
 import { Fulfillment, failureDetails } from "./jobs/fulfillment";
@@ -81,6 +82,13 @@ async function main() {
     LEAGUE_INDEX_JOB,
     {},
     await leagueIndexStale(infrastructure),
+  );
+  await recurring(
+    TEAM_INDEX_JOB,
+    INDEX_CHECK_EVERY_MS,
+    TEAM_INDEX_JOB,
+    {},
+    await teamIndexStale(infrastructure),
   );
   for (const window of ["full", "near"] as const) {
     await recurring(

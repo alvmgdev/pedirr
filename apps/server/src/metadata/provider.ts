@@ -39,7 +39,20 @@ export type EventFilters = {
   pageSize?: number;
   order?: "asc" | "desc";
 };
+export type TeamRecord = {
+  id: string;
+  name: string;
+  shortId: string | null;
+  shortName: string | null;
+  alternateNames: string[];
+  leagueName: string | null;
+  sportName: string | null;
+  country: string | null;
+  logoUrl: string | null;
+};
 export abstract class MetadataProvider {
+  /** Every team of the catalog in one large answer, for the local copy. Never cached. */
+  abstract allTeams(): Promise<TeamRecord[]>;
   abstract search(query: string): Promise<MetadataSearch>;
   abstract searchWithLeagues(query: string): Promise<LeagueSearch>;
   /** Every sport Hub knows (a few dozen), for choosing what a plan includes. */

@@ -135,6 +135,8 @@ test("an open season remains requestable even if its aired games are available",
 });
 test("request submission returns existing availability without creating records or work", async () => {
   const db = {
+    hubEvent: { findUnique: async () => null },
+    hubLeague: { findFirst: async () => null },
     request: { findFirst: async () => null },
     $transaction: async () => assert.fail("Available content must not create a request"),
   };
@@ -150,6 +152,8 @@ test("request submission returns existing availability without creating records 
 });
 test("request submission fails closed when configured availability cannot be checked", async () => {
   const db = {
+    hubEvent: { findUnique: async () => null },
+    hubLeague: { findFirst: async () => null },
     request: { findFirst: async () => null },
     $transaction: async () => assert.fail("Unknown content must not create a request"),
   };

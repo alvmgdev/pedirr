@@ -1,9 +1,13 @@
 import { Injectable } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
 import { Viewer } from "../auth";
 import { Infrastructure } from "../infrastructure";
 import { userAccess } from "../plans";
 import { LeagueSearch, MetadataItem, MetadataPage, MetadataSearch } from "./provider";
 import { MetadataProvider } from "./provider";
+import { leagueItem } from "./copy";
+import { likeness, matches, phrase, similarly } from "./query";
+import { searchKey } from "./text";
 
 /** What a user on a plan may see: league grants by Hub ID and sport grants by Hub sport ID. */
 export type PlanScope = { leagues: Set<string>; sports: Set<string> };
@@ -116,29 +120,36 @@ export class CatalogAccess {
     );
     return { events, teams };
   }
-  /** Leagues of the plan whose name matches, shaped like Hub search results. */
-  /** Leagues of the index whose name (or short ID) matches; every league without a plan. */
-  async searchLeagues(scope: PlanScope | null, query: string): Promise<MetadataSearch> {
-    const rows = await this.infrastructure.db.hubLeague.findMany({
-      where: {
-        AND: [
-          this.where(scope),
-          {
-            OR: [
-              { name: { contains: query, mode: "insensitive" } },
-              { shortId: { equals: query, mode: "insensitive" } },
-            ],
-          },
-        ],
-      },
-      select: leagueFields,
-      orderBy: { name: "asc" },
-      take: 20,
-    });
+  /** Leagues of the index matching a search; every league without a plan. See Schedule.search. */
+  async searchLeagues(
+    scope: PlanScope | null,
+    query: string,
+    similar = false,
+  ): Promise<MetadataSearch> {
+    const key = searchKey(query);
+    const text = Prisma.sql`"searchText"`;
+    const rows = !key
+      ? []
+      : await similarly(
+          this.infrastructure.db,
+          similar,
+          (tx) => tx.$queryRaw<Parameters<typeof leagueItem>[0][]>`
+            SELECT "id", "shortId", "name", "sportId", "sportName", "country", "logoUrl"
+            FROM "HubLeague"
+            WHERE (${matches(text, key, similar)} OR lower("shortId") = lower(${query}))
+              ${
+                scope
+                  ? Prisma.sql`AND ("id" = ANY(${[...scope.leagues]})
+                      OR "sportId" = ANY(${[...scope.sports]}))`
+                  : Prisma.empty
+              }
+            ORDER BY ${similar ? likeness(text, key) : phrase(text, key)}, length("name"), "name"
+            LIMIT 20`,
+        );
     return {
       query,
       total: rows.length,
-      results: rows.map((row) => ({ ...this.item(row), entityType: "league" as const })),
+      results: rows.map((row) => ({ ...leagueItem(row), entityType: "league" as const })),
     };
   }
   /** Whether the league index has ever been copied whole. */
@@ -162,7 +173,7 @@ export class CatalogAccess {
       this.infrastructure.db.hubLeague.count({ where }),
     ]);
     return {
-      items: rows.map((row) => this.item(row)),
+      items: rows.map((row) => leagueItem(row)),
       total,
       page,
       pageSize: LEAGUE_PAGE_SIZE,
@@ -175,26 +186,6 @@ export class CatalogAccess {
     }
     return {
       OR: [{ id: { in: [...scope.leagues] } }, { sportId: { in: [...scope.sports] } }],
-    };
-  }
-  private item(row: {
-    id: string;
-    shortId: string | null;
-    name: string;
-    sportId: string | null;
-    sportName: string | null;
-    country: string | null;
-    logoUrl: string | null;
-  }): MetadataItem {
-    return {
-      id: row.id,
-      name: row.name,
-      shortId: row.shortId,
-      sportId: row.sportId,
-      sportName: row.sportName,
-      country: row.country,
-      logoUrl: row.logoUrl,
-      imageUrl: row.logoUrl,
     };
   }
 }

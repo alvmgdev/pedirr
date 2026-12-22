@@ -17,6 +17,7 @@ import { AuthRequest, AuthService } from "../auth";
 import { Infrastructure, logger } from "../infrastructure";
 import { MetadataProvider, MetadataSearch } from "./provider";
 import { CatalogAccess, PlanScope } from "./access";
+import { catalogEvent, catalogLeague, catalogTeam } from "./copy";
 import { Schedule } from "./schedule";
 import { planNotAllowed } from "../plans";
 import { requestsVisibleTo } from "../requests/visibility";
@@ -99,10 +100,16 @@ export class CatalogController {
     // returns late is cached by the provider, so asking again (as the page does) finds it.
     const hub = this.hubSearch(scope, query.q);
     const allowed = scope ? await this.access.leagueIds(scope) : null;
-    const [leagues, local] = await Promise.all([
-      this.access.searchLeagues(scope, query.q),
-      this.schedule.search(allowed, query.q),
-    ]);
+    const search = async (similar: boolean) => {
+      const [leagues, others] = await Promise.all([
+        this.access.searchLeagues(scope, query.q, similar),
+        this.schedule.search(allowed, query.q, similar),
+      ]);
+      return [...leagues.results, ...others];
+    };
+    const exact = await search(false);
+    // Nothing holds those words: probably a typing mistake.
+    const local = exact.length ? exact : await search(true);
     const remote = await Promise.race([
       hub,
       new Promise<undefined>((resolve) => {
@@ -110,7 +117,7 @@ export class CatalogController {
         setTimeout(() => resolve(undefined), wait).unref();
       }),
     ]);
-    const results = [...leagues.results, ...local];
+    const results = [...local];
     const seen = new Set(results.map((item) => item.id));
     for (const item of remote ?? []) {
       if (!seen.has(item.id)) {
@@ -123,7 +130,7 @@ export class CatalogController {
       {
         ms: Date.now() - started,
         hub: remote === undefined ? "late" : remote === null ? "failed" : "answered",
-        local: leagues.results.length + local.length,
+        local: local.length,
         results: results.length,
       },
       "Catalog search",
@@ -162,7 +169,7 @@ export class CatalogController {
   }
   @Get("leagues/:id") async league(@Param() params: CatalogIdentifier, @Req() req: AuthRequest) {
     await this.limit(req);
-    const league = await this.metadata.league(params.id);
+    const league = await catalogLeague(this.infrastructure.db, this.metadata, params.id);
     if (!this.access.includes(await this.access.scope(req.viewer!), league)) {
       throw planNotAllowed();
     }
@@ -185,7 +192,7 @@ export class CatalogController {
   }
   @Get("teams/:id") async team(@Param() params: CatalogIdentifier, @Req() req: AuthRequest) {
     await this.limit(req);
-    return this.metadata.team(params.id);
+    return catalogTeam(this.infrastructure.db, this.metadata, params.id);
   }
   @Get("events") async events(@Query() query: EventsQuery, @Req() req: AuthRequest) {
     await this.limit(req);
@@ -212,7 +219,7 @@ export class CatalogController {
   }
   @Get("events/:id") async event(@Param() params: CatalogIdentifier, @Req() req: AuthRequest) {
     await this.limit(req);
-    const event = await this.metadata.event(params.id);
+    const event = await catalogEvent(this.infrastructure.db, this.metadata, params.id);
     await this.requireLeague(req, event.leagueId);
     return event;
   }

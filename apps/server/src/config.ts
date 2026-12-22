@@ -45,6 +45,23 @@ export function hubTimings(raw = process.env.HUB_TIMEOUT_SECONDS) {
   return { timeoutMs: seconds * 1000, lockSeconds: seconds + 5, waitMs: (seconds + 1) * 1000 };
 }
 
+/** Days before and after today whose events are copied from Hub, for search and the schedule. */
+export function copyWindow(env = process.env) {
+  const days = (name: string, fallback: number, least: number) => {
+    const raw = env[name];
+    const value = Number(raw === undefined || raw === "" ? fallback : raw);
+    if (!Number.isSafeInteger(value) || value < least || value > 365) {
+      throw new Error(`Invalid ${name}`);
+    }
+    return value;
+  };
+  return {
+    pastDays: days("CATALOG_PAST_DAYS", 30, 7),
+    // The schedule shows a week, from a copy that may be a week old.
+    futureDays: days("CATALOG_FUTURE_DAYS", 90, 14),
+  };
+}
+
 export function port(): number {
   const value = Number(process.env.PORT ?? 3000);
   if (!Number.isInteger(value) || value < 1 || value > 65535) {
