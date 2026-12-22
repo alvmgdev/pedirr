@@ -622,7 +622,29 @@ main {
 .search-field input:focus-visible {
   outline: none;
 }
-.search-bar button {
+/* One clear button for every browser; not all draw their own. */
+.search-field input::-webkit-search-cancel-button {
+  display: none;
+}
+.search-bar .search-clear {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  min-height: 36px;
+  padding: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.search-clear svg {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+.search-bar button:not(.search-clear) {
   padding-inline: 22px;
 }
 .tabs-row {
@@ -724,8 +746,8 @@ main {
 }
 .tab-count {
   margin-left: 4px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
-  opacity: 0.75;
 }
 .search-more {
   min-height: 44px;
@@ -745,6 +767,21 @@ main {
 }
 .shelf-compact {
   grid-column: auto;
+}
+.shelf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  margin-bottom: 8px;
+}
+.shelf-head h2 {
+  margin: 0;
+}
+.shelf-head button {
+  padding: 8px 14px;
+  font-size: 14px;
 }
 .result-count {
   color: var(--muted);
@@ -1801,13 +1838,19 @@ th {
     flex-basis: 100%;
     gap: 6px;
   }
-  .search-bar button {
+  .search-bar button:not(.search-clear) {
     padding-inline: 16px;
   }
   .tabs-note {
     margin: 0 0 10px;
     flex-basis: 100%;
     order: -1;
+  }
+  .result-tabs {
+    gap: 8px 16px;
+  }
+  .result-tabs button {
+    letter-spacing: 0.02em;
   }
   .shelf-compact {
     grid-column: 1/-1;

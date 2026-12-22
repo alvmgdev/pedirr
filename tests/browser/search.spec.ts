@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { test, expect, type Page, type Route } from "@playwright/test";
 
 const user = {
@@ -87,20 +88,87 @@ test("results appear while typing and Hub is asked once, when typing stops", asy
   ]);
   expect(asked(HUB_SEARCH)).toEqual([HUB_SEARCH + "real madrid"]);
   await expect(page).toHaveURL(/q=real\+madrid/);
-  // Counters per kind, and a kind on its own.
+  // Counters per kind, only of what was found, and a kind on its own.
   const kinds = page.getByRole("navigation", { name: "Filter returned results" });
-  await expect(kinds.getByRole("button")).toHaveText(["All 4", "Leagues 0", "Teams 1", "Events 3"]);
+  await expect(kinds.getByRole("button")).toHaveText(["All 4", "Teams 1", "Events 3"]);
   await kinds.getByRole("button", { name: "Teams" }).click();
   await expect(page.locator(".fixture-event")).toHaveCount(0);
-  // Typing on keeps the kind; going back leaves the search and empties the field.
+  // Typing on keeps the kind; clearing leaves the search.
   await field(page).press("End");
   await field(page).pressSequentially(" cf");
   await expect(page).toHaveURL(/q=real\+madrid\+cf&type=team/);
-  await page.getByRole("button", { name: "This week" }).click();
+  await page.getByRole("button", { name: "Clear search" }).click();
   await expect(field(page)).toHaveValue("");
-  await page.goBack();
-  await expect(field(page)).toHaveValue("real madrid cf");
+  await expect(field(page)).toBeFocused();
+  await expect(page.getByRole("button", { name: "This week" })).toBeVisible();
+  await expect(page).not.toHaveURL(/q=/);
 });
+
+test("teams take one row, so events stay close, and can all be shown", async ({ page }) => {
+  const teams = Array.from({ length: 9 }, (_, index) => ({
+    id: `t${index}`,
+    name: `Lakers ${index}`,
+    entityType: "team",
+  }));
+  await serve(page, {
+    "/catalog/search": (route) => route.fulfill({ json: { results: [...teams, own[1]] } }),
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/?q=lakers");
+  await expect(page.locator(".fixture-team")).toHaveCount(2);
+  await expect(page.locator(".fixture-event")).toBeInViewport();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page.locator(".fixture-team")).toHaveCount(5);
+  await page.getByRole("button", { name: "Show all: Teams" }).click();
+  await expect(page.locator(".fixture-team")).toHaveCount(9);
+  await expect(page).toHaveURL(/type=team/);
+  // A kind with nothing in the next search gives way to what was found.
+  await page.goto("/?q=lakers&type=league");
+  await expect(page.locator(".fixture-event")).toHaveCount(1);
+});
+
+for (const theme of ["dark", "light"]) {
+  test(`a search in Spanish on a phone fits and is accessible, ${theme} theme`, async ({
+    page,
+  }) => {
+    const results = [
+      { id: "l", name: "Spanish La Liga", entityType: "league" },
+      ...own,
+      { id: "t2", name: "Real Madrid Femenino", entityType: "team" },
+      { id: "t3", name: "Real Madrid Castilla", entityType: "team" },
+    ];
+    const viewer = { ...user, locale: "es", theme };
+    await serve(
+      page,
+      {
+        "/catalog/search": (route) =>
+          route.fulfill({ json: { results, similar: true, limited: ["event"] } }),
+      },
+      viewer as typeof user,
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/?q=real+madird");
+    await expect(page.getByText("Estos nombres se parecen.")).toBeVisible();
+    const kinds = page.getByRole("navigation", { name: "Filtrar resultados recibidos" });
+    await expect(kinds.getByRole("button")).toHaveText([
+      "Todos 5+",
+      "Ligas 1",
+      "Equipos 3",
+      "Eventos 1+",
+    ]);
+    // Every kind on one line and within the screen.
+    const boxes = await Promise.all(
+      (await kinds.getByRole("button").all()).map((button) => button.boundingBox()),
+    );
+    expect(new Set(boxes.map((box) => box!.y)).size).toBe(1);
+    expect(boxes.at(-1)!.x + boxes.at(-1)!.width).toBeLessThanOrEqual(390);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    const { violations } = await new AxeBuilder({ page }).analyze();
+    expect(violations.map((violation) => violation.id)).toEqual([]);
+  });
+}
 
 test("going back from an event returns to the search and its results", async ({ page }) => {
   await serve(page);

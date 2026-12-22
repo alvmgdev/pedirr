@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useMutation, useInfiniteQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -32,6 +32,9 @@ const MIN_SEARCH_LENGTH = 2;
 /** A pause this long between letters starts a search. */
 const TYPING_MS = 150;
 
+/** The kinds of results, in the order they are shown, with their names. */
+const KINDS: Record<string, string> = { league: "leagues", team: "teams", event: "events" };
+
 export function Discover({ user }: { user: User }) {
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
@@ -42,6 +45,7 @@ export function Discover({ user }: { user: User }) {
   // The address follows what is typed and the field follows the address (back, links), but never
   // an older address over newer letters.
   const applied = useRef(query);
+  const field = useRef<HTMLInputElement>(null);
   const search = (value: string) => {
     const next = value.trim();
     // Compared with the latest search, not the one on screen when the timer was set.
@@ -71,14 +75,6 @@ export function Discover({ user }: { user: User }) {
       setText(query);
     }
   }, [query]);
-  const leave = (view: string) => {
-    // A search empties the field once the address has changed, so going back at once finds both
-    // still together.
-    if (!query) {
-      setText("");
-    }
-    setParams({ view });
-  };
   const found = useCatalogSearch(query);
   const path = `/catalog/leagues?page=${page}`;
   const schedule = !query && mode !== "leagues";
@@ -112,14 +108,17 @@ export function Discover({ user }: { user: User }) {
           ).values(),
         ]
       : (catalog.data?.items ?? []);
-  const items =
-    query && category ? results.filter((item) => item.entityType === category) : results;
+  const ofKind = (kind: string) => results.filter((item) => item.entityType === kind);
   /** How many results of a kind there are; "+" when there are more than are shown. */
-  const count = (kind: string) => {
-    const kinds = kind ? [kind] : ["league", "team", "event"];
-    const total = results.filter((item) => kinds.includes(item.entityType ?? "")).length;
-    return `${total}${kinds.some((one) => found.limited.includes(one)) ? "+" : ""}`;
-  };
+  const count = (kind: string) =>
+    `${kind ? ofKind(kind).length : results.length}${
+      (kind ? found.limited.includes(kind) : found.limited.length > 0) ? "+" : ""
+    }`;
+  const kinds = query ? Object.keys(KINDS).filter((kind) => ofKind(kind).length > 0) : [];
+  // A kind chosen for an earlier search may have nothing in this one: show what there is.
+  const chosen = kinds.includes(category) ? category : "";
+  const items = chosen ? ofKind(chosen) : results;
+  const choose = (kind: string) => setParams({ q: query, ...(kind ? { type: kind } : {}) });
   return (
     <>
       <div className="discover-head">
@@ -144,6 +143,7 @@ export function Discover({ user }: { user: User }) {
             </svg>
             <input
               id="search"
+              ref={field}
               type="search"
               autoComplete="off"
               value={text}
@@ -153,6 +153,21 @@ export function Discover({ user }: { user: User }) {
               maxLength={100}
               required
             />
+            {text && (
+              <button
+                type="button"
+                className="search-clear"
+                aria-label={t("clearSearch")}
+                onClick={() => {
+                  setText("");
+                  field.current?.focus();
+                }}
+              >
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="m5 5 10 10M15 5 5 15" />
+                </svg>
+              </button>
+            )}
           </div>
           <button>{t("search")}</button>
         </form>
@@ -160,29 +175,39 @@ export function Discover({ user }: { user: User }) {
       <div className="workspace-columns">
         <section>
           <div className="tabs-row">
-            <nav className="tabs" aria-label={t("discover")}>
-              <button
-                className={!query && mode === "upcoming" ? "selected" : ""}
-                onClick={() => {
-                  leave("upcoming");
-                }}
-              >
-                {t("upcoming")}
-              </button>
-              <button
-                className={!query && mode === "leagues" ? "selected" : ""}
-                onClick={() => {
-                  leave("leagues");
-                }}
-              >
-                {t("leagues")}
-              </button>
-              {query && (
-                <span className="selected">
-                  {t("search")}: {query}
-                </span>
-              )}
-            </nav>
+            {query ? (
+              // Searching, the kinds found take the place of the catalog's sections.
+              kinds.length > 0 && (
+                <nav className="tabs result-tabs" aria-label={t("resultType")}>
+                  {(kinds.length > 1 ? ["", ...kinds] : kinds).map((kind) => (
+                    <button
+                      key={kind}
+                      className={chosen === kind || kinds.length === 1 ? "selected" : ""}
+                      aria-pressed={chosen === kind || kinds.length === 1}
+                      onClick={() => choose(kind)}
+                    >
+                      {t(kind ? KINDS[kind] : "allResults")}{" "}
+                      <span className="tab-count">{count(kind)}</span>
+                    </button>
+                  ))}
+                </nav>
+              )
+            ) : (
+              <nav className="tabs" aria-label={t("discover")}>
+                {["upcoming", "leagues"].map((view) => (
+                  <button
+                    key={view}
+                    className={mode === view ? "selected" : ""}
+                    onClick={() => {
+                      setText("");
+                      setParams({ view });
+                    }}
+                  >
+                    {t(view)}
+                  </button>
+                ))}
+              </nav>
+            )}
             <p className="tabs-note">
               <svg viewBox="0 0 16 16" aria-hidden="true">
                 <circle cx="8" cy="8" r="6.2" />
@@ -191,30 +216,6 @@ export function Discover({ user }: { user: User }) {
               {t("scheduleNote", { timezone: timezoneOf(user) })}
             </p>
           </div>
-          {query && (
-            <nav className="filter-tabs" aria-label={t("resultType")}>
-              {[
-                ["", "allResults"],
-                ["league", "leagues"],
-                ["team", "teams"],
-                ["event", "events"],
-              ].map(([value, label]) => (
-                <button
-                  key={value}
-                  aria-pressed={category === value}
-                  onClick={() => setParams({ ...Object.fromEntries(params), type: value })}
-                >
-                  {t(label)}
-                  {!found.local.isPending && (
-                    <>
-                      {" "}
-                      <span className="tab-count">{count(value)}</span>
-                    </>
-                  )}
-                </button>
-              ))}
-            </nav>
-          )}
           {query && user.plan && !user.plan.allContent && (
             <p className="muted">{t("planSearchNote", { name: user.plan.name })}</p>
           )}
@@ -236,39 +237,40 @@ export function Discover({ user }: { user: User }) {
             )
           ) : (
             <div className="catalog-shelves">
-              {(query
-                ? ["league", "team", "event"]
-                : [mode === "leagues" ? "league" : "event"]
-              ).map((kind) => {
-                const group = query ? items.filter((item) => item.entityType === kind) : items;
-                if (!group.length) {
-                  return null;
-                }
-                return (
-                  <section
+              {query ? (
+                (chosen ? [chosen] : kinds).map((kind) => (
+                  <Shelf
                     key={kind}
-                    className={`catalog-shelf${query && !category && kind !== "event" && group.length <= 2 ? " shelf-compact" : ""}`}
+                    title={t(KINDS[kind])}
+                    count={count(kind)}
+                    items={ofKind(kind)}
+                    // Events are what people request, so the rest leaves them room.
+                    onShowAll={
+                      !chosen && kinds.length > 1 && kind !== "event"
+                        ? () => choose(kind)
+                        : undefined
+                    }
                   >
-                    {query && (
-                      <h2>
-                        {t(kind === "league" ? "leagues" : kind === "team" ? "teams" : "events")}{" "}
-                        <span className="result-count">{count(kind)}</span>
-                      </h2>
+                    {(item) => (
+                      <Fixture key={item.id} item={item} kind={kind} timezone={timezoneOf(user)} />
                     )}
-                    <div className="fixtures">
-                      {group.map((item) => (
-                        <Fixture
-                          headingLevel={query ? 3 : 2}
-                          key={kind + item.id}
-                          item={item}
-                          kind={kind}
-                          timezone={timezoneOf(user)}
-                        />
-                      ))}
-                    </div>
-                  </section>
-                );
-              })}
+                  </Shelf>
+                ))
+              ) : (
+                <section className="catalog-shelf">
+                  <div className="fixtures">
+                    {items.map((item) => (
+                      <Fixture
+                        headingLevel={2}
+                        key={item.id}
+                        item={item}
+                        kind="league"
+                        timezone={timezoneOf(user)}
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
               {!items.length && !found.searchingMore && (
                 <p className="empty">{query ? t("noResults", { query }) : t("empty")}</p>
               )}
@@ -350,6 +352,54 @@ export function Discover({ user }: { user: User }) {
         </aside>
       </div>
     </>
+  );
+}
+/** Results of one kind; with `onShowAll`, only the first row and a way to the rest. */
+function Shelf({
+  title,
+  count,
+  items,
+  onShowAll,
+  children,
+}: {
+  title: string;
+  count: string;
+  items: Item[];
+  onShowAll?: () => void;
+  children: (item: Item) => ReactNode;
+}) {
+  const { t } = useTranslation();
+  const grid = useRef<HTMLDivElement>(null);
+  const [columns, setColumns] = useState(2);
+  useLayoutEffect(() => {
+    const element = grid.current;
+    if (!element) {
+      return;
+    }
+    const measure = () =>
+      setColumns(getComputedStyle(element).gridTemplateColumns.split(" ").length);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const shown = onShowAll ? items.slice(0, columns) : items;
+  return (
+    <section className={`catalog-shelf${onShowAll && items.length <= 2 ? " shelf-compact" : ""}`}>
+      <div className="shelf-head">
+        <h2>
+          {title} <span className="result-count">{count}</span>
+        </h2>
+        {shown.length < items.length && (
+          <button className="quiet" aria-label={`${t("showAll")}: ${title}`} onClick={onShowAll}>
+            {t("showAll")}
+          </button>
+        )}
+      </div>
+      <div className="fixtures" ref={grid}>
+        {shown.map(children)}
+      </div>
+    </section>
   );
 }
 /** The coming events, a section per day in the viewer's time zone. */
