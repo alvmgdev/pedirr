@@ -44,13 +44,20 @@ export function Discover({ user }: { user: User }) {
   const applied = useRef(query);
   const search = (value: string) => {
     const next = value.trim();
-    if (next === query || (next && next.length < MIN_SEARCH_LENGTH)) {
+    // Compared with the latest search, not the one on screen when the timer was set.
+    const last = applied.current;
+    if (next === last || (next && next.length < MIN_SEARCH_LENGTH)) {
       return;
     }
     applied.current = next;
     // Going back leaves the search instead of undoing it letter by letter.
-    const type = params.get("type");
-    setParams(next ? { q: next, ...(query && type ? { type } : {}) } : {}, { replace: !!query });
+    setParams(
+      (current) => {
+        const type = current.get("type");
+        return next ? { q: next, ...(last && type ? { type } : {}) } : {};
+      },
+      { replace: last !== "" },
+    );
   };
   useEffect(() => {
     const timer = setTimeout(() => search(text), TYPING_MS);
@@ -149,6 +156,7 @@ export function Discover({ user }: { user: User }) {
               <button
                 className={!query && mode === "upcoming" ? "selected" : ""}
                 onClick={() => {
+                  applied.current = "";
                   setText("");
                   setParams({ view: "upcoming" });
                 }}
@@ -158,6 +166,7 @@ export function Discover({ user }: { user: User }) {
               <button
                 className={!query && mode === "leagues" ? "selected" : ""}
                 onClick={() => {
+                  applied.current = "";
                   setText("");
                   setParams({ view: "leagues" });
                 }}

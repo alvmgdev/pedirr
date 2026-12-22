@@ -102,6 +102,21 @@ test("results appear while typing and Hub is asked once, when typing stops", asy
   await expect(field(page)).toHaveValue("real madrid cf");
 });
 
+test("going back from an event returns to the search and its results", async ({ page }) => {
+  await serve(page);
+  await page.goto("/");
+  await field(page).fill("real madrid");
+  await page.getByRole("link", { name: /Real Madrid vs Getafe/ }).click();
+  await expect(page).toHaveURL(/catalog\/event\/event-1/);
+  await page.goBack();
+  await expect(field(page)).toHaveValue("real madrid");
+  await expect(heading(page, "Real Madrid")).toBeVisible();
+  // One more step leaves the search, however many letters it took.
+  await page.goBack();
+  await expect(field(page)).toHaveValue("");
+  await expect(page).not.toHaveURL(/q=/);
+});
+
 test("previous results stay while the next ones load", async ({ page }) => {
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
