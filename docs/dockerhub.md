@@ -74,6 +74,8 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       HUB_REQUESTS_PER_MINUTE: ${HUB_REQUESTS_PER_MINUTE:-60}
       HUB_TIMEOUT_SECONDS: ${HUB_TIMEOUT_SECONDS:-20}
+      CATALOG_PAST_DAYS: ${CATALOG_PAST_DAYS:-30}
+      CATALOG_FUTURE_DAYS: ${CATALOG_FUTURE_DAYS:-90}
       TRUST_PROXY: ${TRUST_PROXY:-}
       SEARCH_RETRY_MINUTES: ${SEARCH_RETRY_MINUTES:-60}
       APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN}
@@ -128,6 +130,10 @@ LOG_LEVEL=info
 HUB_REQUESTS_PER_MINUTE=60
 # Seconds a Hub call may take before giving up (1-120); raise it while Hub is slow
 HUB_TIMEOUT_SECONDS=20
+# Days before and after today whose events are copied from Hub for instant search (7-365, 14-365).
+# More days find more at once, but take more database space and a longer daily copy.
+CATALOG_PAST_DAYS=30
+CATALOG_FUTURE_DAYS=90
 # Behind a reverse proxy: hop count (1) or proxy addresses/CIDR. Empty = direct.
 TRUST_PROXY=
 # Minutes before repeating an automatic search that found nothing (15-10080)
@@ -167,13 +173,20 @@ docker compose pull && docker compose up -d
 
 Migrations run automatically before the API and worker start.
 
+### From 2.5 or earlier
+
+- Set `HUB_REQUESTS_PER_MINUTE=60` in your `.env`. Removing the line is only enough if you also update `compose.yaml`: older copies of that file fall back to the previous limit of 20.
+- To change how many days are copied for search, add `CATALOG_PAST_DAYS` and `CATALOG_FUTURE_DAYS` to both files, as shown above. The defaults (30 and 90) need nothing.
+- The first copy of events takes a little over an hour in the background, and Pedirr works meanwhile.
+- With an external PostgreSQL, Pedirr's user must own the database or be allowed to install the `pg_trgm` extension.
+
 ### From 1.x to 2.0
 
 - Existing accounts keep working, and so do their sessions. Administrators become the platform administrators, and users become platform users with no plan or limits, so they can request everything as before.
 - Requests, issues and settings are kept, including the encrypted Sportarr, SMTP and Discord credentials. No new environment variables are needed.
 - Whole seasons can only be requested by administrators; the per-user season permission is gone. Users request single events.
 - Users no longer set a time zone: dates follow each browser's.
-- After the upgrade the worker copies Hub's leagues and the schedule from a week back to two weeks ahead, paced to a share of `HUB_REQUESTS_PER_MINUTE`. Until the copy completes, the catalog reads Hub directly. If Hub is down, the copy is retried every hour.
+- After the upgrade the worker copies Hub's leagues and the events around today, paced to a share of `HUB_REQUESTS_PER_MINUTE`. Until the copy completes, the catalog reads Hub directly. If Hub is down, the copy is retried every hour.
 - Reseller addresses are paths on the same origin (`APP_ORIGIN/<code>/`), so a reverse proxy that already serves Pedirr needs no change.
 - Telegram, if you set it up, needs outbound HTTPS from the worker to `api.telegram.org`. Pedirr polls the bot only while a group or channel is being linked, so it needs no public address.
 
