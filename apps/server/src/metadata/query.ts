@@ -9,7 +9,7 @@ export const SEARCH_LIMIT = 30;
  * the column holds text written by `searchText`. pg_trgm lives in "public", which may not be in the
  * search path, so its function and operator are named in full.
  */
-const words = (key: string) => key.split(" ").slice(0, 10);
+export const words = (key: string) => key.split(" ").slice(0, 10);
 /** Up to three letters turn up inside many names ("Steinbach"), so they must start a word. */
 const holds = (column: Prisma.Sql, word: string) =>
   word.length < 4
@@ -40,6 +40,21 @@ const resembles = (column: Prisma.Sql, word: string) =>
 export const matches = (column: Prisma.Sql, key: string, similar: boolean) =>
   Prisma.sql`(${Prisma.join(
     words(key).map((word) => (similar ? resembles : holds)(column, word)),
+    " AND ",
+  )})`;
+/** Like `matches`, where a word may also be met by something else about the row. */
+export const matchesOr = (
+  column: Prisma.Sql,
+  key: string,
+  other: (word: string) => Prisma.Sql | null,
+) =>
+  Prisma.sql`(${Prisma.join(
+    words(key).map((word) => {
+      const alternative = other(word);
+      return alternative
+        ? Prisma.sql`(${holds(column, word)} OR ${alternative})`
+        : holds(column, word);
+    }),
     " AND ",
   )})`;
 /** Sorts an exact name first, then names holding the query as whole words, then the rest. */
