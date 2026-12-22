@@ -79,3 +79,28 @@ test("temporary catalog contention retries automatically after the supplied dela
   expect(calls[1] - calls[0]).toBeGreaterThanOrEqual(950);
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
+
+test("a long wait is said at once instead of being made silently", async ({ page }) => {
+  let calls = 0;
+  await page.route("**/api/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/auth/me")) {
+      return route.fulfill({ json: user });
+    }
+    if (path.endsWith("/catalog/upcoming")) {
+      calls++;
+      return calls === 1
+        ? route.fulfill({
+            status: 503,
+            json: { code: "METADATA_BUSY", reason: "local_limit", retryAfterSeconds: 55 },
+          })
+        : route.fulfill({ json: { items: [event], page: 1, hasMore: false, nextPage: null } });
+    }
+    return route.fulfill({ json: { items: [] } });
+  });
+  await page.goto("/");
+  // Trying again is up to the person.
+  await page.getByRole("button", { name: "Try again" }).click({ timeout: 4000 });
+  await expect(page.getByRole("heading", { name: event.name })).toBeVisible();
+  expect(calls).toBe(2);
+});
