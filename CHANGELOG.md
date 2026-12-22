@@ -5,6 +5,12 @@ All notable changes are recorded here. Versions follow [Semantic Versioning](htt
 ## Unreleased
 
 - Search answers in about two seconds at most, also when Hub is slow. Leagues, teams and events are looked up first in Pedirr's own copy of Hub's leagues and schedule, now for everyone, administrators included; Hub's results are added when it answers within two seconds, and otherwise the page asks again a few times to add them as they arrive.
+- A slow or failing Hub is now barely noticed. Pedirr keeps Hub's answers for three days and shows the last known one when Hub takes more than a second, fails or may not be called; the call goes on, so the next visit is up to date. With nothing to show, the page says so after five seconds instead of up to twenty, and no longer retries silently for a minute. After three failures in a row Pedirr leaves Hub alone for 30 seconds.
+- Fixed: searches by users on a plan were never served from the cache, so each one cost two calls to Hub even when repeated.
+- `HUB_REQUESTS_PER_MINUTE` now defaults to 60 instead of 20, with a ceiling of 1,500 calls an hour. Background work uses at most half, so it can no longer leave people with "Pedirr has reached its catalog request limit". **If your `.env` sets it to 20, change it to 60 or remove the line.**
+- Requests that are already available no longer ask Hub about their event every five minutes; Sportarr is still asked whether the files are there.
+- The league list and this week's schedule come from Pedirr's own copy for everyone, administrators included, even when the copy is a few days old.
+- The server logs how long each catalog search took and whether Hub answered, without what was searched.
 
 ## 2.5.0 - 2026-12-19
 
