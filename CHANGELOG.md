@@ -17,6 +17,7 @@ All notable changes are recorded here. Versions follow [Semantic Versioning](htt
 - The server logs how long each catalog search took, without what was searched.
 - Platform administrators can create a reseller's clients: choose the environment when creating a user, or use "Create client" on the reseller's page. The reseller's rules apply: plans of its package and its number of clients.
 - Requesting an event while Sportarr Hub does not answer no longer fails: the request is saved, shown as "Waiting" on top of the person's requests, and sent by the worker within about a minute of Hub coming back. The weekly limit and the plan are checked when it is sent; if it cannot be requested, or Hub is not back in seven days, the person is told why. Administrators see it, and are notified, once it is sent.
+- BullMQ 6 runs the background jobs. It takes over the existing queue as it is: scheduled, delayed and retrying jobs go on.
 
 ## 2.5.0 - 2026-12-19
 
