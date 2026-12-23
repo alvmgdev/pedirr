@@ -7,6 +7,7 @@ import { indexLeagues, LEAGUE_INDEX_JOB } from "./league-index";
 import { indexSchedule, SCHEDULE_INDEX_JOB } from "./schedule-index";
 import { indexTeams, TEAM_INDEX_JOB } from "./team-index";
 import { pollTelegram, TELEGRAM_POLL_JOB } from "./telegram-poll";
+import { WAITING_JOB, WaitingRequests } from "../requests/waiting";
 import { NotificationSettings } from "../settings/notifications";
 import { MetadataProvider } from "../metadata/provider";
 
@@ -17,6 +18,7 @@ export function createProcessor(
   notifications: Notifications,
   metadata: MetadataProvider,
   settings?: NotificationSettings,
+  waiting?: WaitingRequests,
 ) {
   return async (job: Job) => {
     if (job.name === "dispatch") {
@@ -35,6 +37,9 @@ export function createProcessor(
     }
     if (job.name === TEAM_INDEX_JOB) {
       return indexTeams(infrastructure, metadata);
+    }
+    if (job.name === WAITING_JOB && waiting) {
+      return waiting.retry();
     }
     if (job.name === TELEGRAM_POLL_JOB && settings) {
       return pollTelegram(infrastructure, settings);

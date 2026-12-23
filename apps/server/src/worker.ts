@@ -7,6 +7,9 @@ import { HttpException } from "@nestjs/common";
 import { required, searchRetrySeconds } from "./config";
 import { Infrastructure, logger } from "./infrastructure";
 import { TEAM_INDEX_JOB, teamIndexStale } from "./jobs/team-index";
+import { Availability } from "./requests/availability";
+import { RequestsService } from "./requests/service";
+import { WAITING_EVERY_MS, WAITING_JOB, WaitingRequests } from "./requests/waiting";
 import { HubProvider } from "./metadata/hub";
 import { SportarrSettings } from "./settings/sportarr";
 import { Fulfillment, failureDetails } from "./jobs/fulfillment";
@@ -31,16 +34,17 @@ async function main() {
     },
   });
   const metadata = new HubProvider(infrastructure, { background: true });
-  const fulfillment = new Fulfillment(
+  const sportarr = new SportarrSettings(infrastructure);
+  const fulfillment = new Fulfillment(infrastructure, metadata, sportarr);
+  const waiting = new WaitingRequests(
     infrastructure,
-    metadata,
-    new SportarrSettings(infrastructure),
+    new RequestsService(infrastructure, metadata, new Availability(metadata, sportarr)),
   );
   const settings = new NotificationSettings(infrastructure);
   const notifications = new Notifications(infrastructure, settings);
   const worker = new Worker(
     "pedirr-work",
-    createProcessor(infrastructure, queue, fulfillment, notifications, metadata, settings),
+    createProcessor(infrastructure, queue, fulfillment, notifications, metadata, settings, waiting),
     {
       connection,
       concurrency: 1,
@@ -99,6 +103,16 @@ async function main() {
       window === "full" && (await scheduleIndexStale(infrastructure)),
     );
   }
+  // Requests made while Hub did not answer; without any, a run is one query.
+  await queue.upsertJobScheduler(
+    WAITING_JOB,
+    { every: WAITING_EVERY_MS },
+    {
+      name: WAITING_JOB,
+      data: {},
+      opts: { attempts: 1, removeOnComplete: true, removeOnFail: true },
+    },
+  );
   // Reads what reaches the platform's Telegram bot to link groups and channels, only while a link
   // code is pending; otherwise a run is one Redis lookup. It keeps no history of its runs.
   await queue.upsertJobScheduler(

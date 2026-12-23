@@ -4,6 +4,7 @@ import { NotificationSettings, NotificationSettingsController } from "./settings
 import { SportarrSettings, SportarrSettingsController } from "./settings/sportarr";
 import { RequestsController } from "./requests/controller";
 import { RequestsService } from "./requests/service";
+import { WaitingRequests } from "./requests/waiting";
 import { CatalogController } from "./metadata/controller";
 import { HubProvider } from "./metadata/hub";
 import { MetadataProvider } from "./metadata/provider";
@@ -38,6 +39,7 @@ import { AuthController, AuthService, SecurityGuard } from "./auth";
     SportarrSettings,
     NotificationSettings,
     RequestsService,
+    WaitingRequests,
     IssuesService,
     Availability,
     { provide: APP_GUARD, useClass: SecurityGuard },

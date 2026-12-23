@@ -51,6 +51,8 @@ const ROUTES = {
     "GET requests/lookup",
     "GET requests/parts",
     "GET requests/quota",
+    "GET requests/waiting",
+    "DELETE requests/waiting/{id}",
     "GET issues",
     "GET issues/open",
   ],
