@@ -2,7 +2,15 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { api, client, isExpired, type User, PASSWORD_MIN_LENGTH, type ListedUser } from "./api";
+import {
+  api,
+  client,
+  isExpired,
+  type User,
+  PASSWORD_MIN_LENGTH,
+  type ListedUser,
+  resellerAddress,
+} from "./api";
 import {
   ErrorMessage,
   Loading,
@@ -126,9 +134,9 @@ function ChannelTabs({
  * Which plan the user is on. At the platform, "No plan" lets them request everything; a
  * reseller's clients only get plans of the reseller's package, and without one request nothing.
  */
-function PlanSelect({ user }: { user?: User }) {
+function PlanSelect({ user, tenantId }: { user?: User; tenantId?: string }) {
   const { t } = useTranslation();
-  const reseller = user?.tenant.code ? user.tenantId : undefined;
+  const reseller = user?.tenant.code ? user.tenantId : tenantId;
   const platformPlans = usePlans(!reseller);
   const resellerPlans = useResellerPlans(reseller);
   const pending = reseller ? resellerPlans.pending : platformPlans.isPending;
@@ -141,7 +149,7 @@ function PlanSelect({ user }: { user?: User }) {
         defaultValue={user?.plan?.id ?? ""}
         aria-describedby="plan-hint"
         disabled={pending}
-        key={pending ? "loading" : "ready"}
+        key={(reseller ?? "platform") + (pending ? "-loading" : "")}
       >
         <option value="">{t(reseller ? "noPlanReseller" : "noPlan")}</option>
         {options.map((plan) => (
@@ -289,7 +297,11 @@ function Users() {
     <>
       <div className="content-toolbar">
         <p>{t("usersHelp")}</p>
-        <Link className="button-link" to="/admin/users/new">
+        <Link
+          className="button-link"
+          // Creating from a reseller's list creates one of its clients.
+          to={"/admin/users/new" + (list.get("tenant") ? `?tenant=${list.get("tenant")}` : "")}
+        >
           {t("createUser")}
         </Link>
       </div>
@@ -455,11 +467,53 @@ function UserEditor({ user }: { user: User }) {
     </form>
   );
 }
+/** Where a new account belongs, with what choosing a reseller means. */
+function EnvironmentSelect({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const { t } = useTranslation();
+  const resellers = useResellers();
+  const reseller = resellers.data?.find((item) => item.id === value);
+  return (
+    <label>
+      {t("environment")}
+      <select
+        value={value}
+        onChange={(event) => onChange(event.currentTarget.value)}
+        aria-describedby="environment-hint"
+      >
+        <option value="">{t("platform")}</option>
+        {resellers.data?.map((item) => (
+          <option key={item.id} value={item.id}>
+            {item.name}
+          </option>
+        ))}
+      </select>
+      <span className="muted field-hint" id="environment-hint">
+        {!reseller
+          ? t("platformUserHint")
+          : `${t("resellerClientHint", { address: resellerAddress(reseller.code) })} ${
+              reseller.maxUsers === null
+                ? ""
+                : t("resellerClientsUsed", { count: reseller.clients, max: reseller.maxUsers })
+            }`}
+      </span>
+      <ErrorMessage error={resellers.error} />
+    </label>
+  );
+}
 export function UserDetail({ user }: { user: User }) {
   const { id } = useParams();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const creating = id === "new";
+  const [params] = useSearchParams();
+  const wanted = params.get("tenant") ?? "";
+  const [environment, setEnvironment] = useState(wanted === "platform" ? "" : wanted);
   const detail = useQuery({
     queryKey: ["user", id],
     queryFn: () => api<User>(`/admin/users/${id}`),
@@ -469,6 +523,7 @@ export function UserDetail({ user }: { user: User }) {
     mutationFn: (body: unknown) => api<User>("/admin/users", "POST", body),
     onSuccess: (value) => {
       void client.invalidateQueries({ queryKey: ["users"] });
+      void client.invalidateQueries({ queryKey: ["resellers"] });
       navigate(`/admin/users/${value.id}`, { replace: true });
     },
   });
@@ -493,10 +548,12 @@ export function UserDetail({ user }: { user: User }) {
             create.mutate({
               email: data.get("email"),
               password: data.get("password"),
+              ...(environment ? { tenantId: environment } : {}),
               ...limits(data),
             });
           }}
         >
+          <EnvironmentSelect value={environment} onChange={setEnvironment} />
           <Field name="email" type="email" required />
           <label>
             {t("password")}
@@ -510,7 +567,7 @@ export function UserDetail({ user }: { user: User }) {
             />
           </label>
           <p className="muted">{t("passwordHint")}</p>
-          <PlanSelect />
+          <PlanSelect tenantId={environment || undefined} />
           <UserLimits />
           <ErrorMessage error={create.error} />
           <button disabled={create.isPending}>{t("createUser")}</button>

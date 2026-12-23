@@ -219,6 +219,10 @@ test("the platform administrator sees every account with its environment", async
     if (path === "/admin/plans") {
       return json([...plans, { ...plans[0], id: "other", name: "Other" }]);
     }
+    if (path === "/admin/users" && request.method() === "POST") {
+      writes.push(request.postDataJSON());
+      return json(resellerClient);
+    }
     if (path === "/admin/users") {
       listed.push(url.searchParams.get("tenant") ?? "");
       const tenant = url.searchParams.get("tenant");
@@ -257,4 +261,29 @@ test("the platform administrator sees every account with its environment", async
   await expect(page.getByText("Changes saved", { exact: true })).toBeVisible();
   expect(writes[0]).toMatchObject({ planId });
   expect(writes[0]).not.toHaveProperty("role");
+
+  // Creating from the reseller's list creates one of its clients, with its plans and address.
+  await page.goto(`/admin?tab=users&tenant=${resellerId}`);
+  await page.getByRole("link", { name: "Create user" }).click();
+  const environment = page.getByRole("combobox", { name: "Environment" });
+  await expect(environment).toHaveValue(resellerId);
+  await expect(page.getByText(/A client of this reseller, who signs in at/)).toBeVisible();
+  const planField = page.getByRole("combobox", { name: "Plan" });
+  await expect(planField.getByRole("option")).toHaveText([
+    "No plan: cannot request anything",
+    "Fights",
+  ]);
+  await planField.selectOption({ label: "Fights" });
+  await page.getByLabel("Email").fill("new@example.invalid");
+  await page.getByLabel("Password").fill("a-long-password");
+  await page.getByRole("button", { name: "Create user" }).click();
+  await expect(page).toHaveURL(new RegExp(`/admin/users/${clientId}$`));
+  expect(writes.at(-1)).toMatchObject({
+    tenantId: resellerId,
+    planId,
+    email: "new@example.invalid",
+  });
+  // Going back to the platform offers its plans and sends no reseller.
+  await page.goto("/admin/users/new");
+  await expect(planField.getByRole("option")).toHaveCount(3);
 });

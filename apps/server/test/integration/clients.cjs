@@ -10,7 +10,7 @@ const { Test } = require("@nestjs/testing");
 const { AppModule } = require("../../dist/app.module");
 const { Infrastructure } = require("../../dist/infrastructure");
 const { ClientsService } = require("../../dist/clients");
-const { UsersService } = require("../../dist/users");
+const { UsersController, UsersService } = require("../../dist/users");
 const { RequestsService } = require("../../dist/requests/service");
 const { environmentPrefix } = require("../../dist/tenants");
 
@@ -171,6 +171,45 @@ async function main() {
       await assert.rejects(attempt(), code("CLIENT_NOT_FOUND"));
     }
     assert.equal((await db.user.findUniqueOrThrow({ where: { id: theirFan.id } })).active, true);
+
+    // The platform's administrator creates clients of a reseller under the reseller's own rules.
+    const accounts = new UsersController(users, clients);
+    await db.tenant.update({ where: { id: fightClub.id }, data: { maxUsers: 100 } });
+    const given = await accounts.create({
+      tenantId: fightClub.id,
+      email: "Given@Example.invalid",
+      password,
+      planId: fights.id,
+    });
+    assert.deepEqual(
+      [given.email, given.role, given.tenantId, given.plan.id],
+      ["given@example.invalid", "USER", fightClub.id, fights.id],
+    );
+    const refuse = (input, expected) =>
+      assert.rejects(
+        accounts.create({
+          tenantId: fightClub.id,
+          email: "no@example.invalid",
+          password,
+          ...input,
+        }),
+        code(expected),
+      );
+    await refuse({ planId: hoops.id }, "PLAN_NOT_IN_PACKAGE");
+    await refuse({ email: "given@example.invalid" }, "EMAIL_UNAVAILABLE");
+    await refuse({ tenantId: randomUUID() }, "RESELLER_NOT_FOUND");
+    const taken = await db.user.count({ where: { tenantId: fightClub.id, role: "USER" } });
+    await db.tenant.update({ where: { id: fightClub.id }, data: { maxUsers: taken } });
+    await refuse({}, "CLIENT_LIMIT_REACHED");
+    // Without a reseller, or naming the platform, the account is the platform's.
+    for (const [index, tenantId] of [undefined, "platform"].entries()) {
+      const email = `platform-${index}@example.invalid`;
+      const made = await accounts.create({ ...(tenantId ? { tenantId } : {}), email, password });
+      assert.equal(made.tenantId, "platform");
+      await db.user.delete({ where: { id: made.id } });
+    }
+    await db.user.delete({ where: { id: given.id } });
+    await db.tenant.update({ where: { id: fightClub.id }, data: { maxUsers: 2 } });
 
     // Editing a client; deactivating or a new password signs them out.
     await db.session.create({

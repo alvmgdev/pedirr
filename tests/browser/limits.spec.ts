@@ -34,7 +34,7 @@ test("administrators switch the weekly limit and expiration on and off", async (
     if (path.endsWith("/admin/users") || path.endsWith(`/admin/users/${created.id}`)) {
       return route.fulfill({ json: created });
     }
-    return route.fulfill({ json: path.endsWith("/admin/plans") ? [] : {} });
+    return route.fulfill({ json: /\/admin\/(plans|resellers)$/.test(path) ? [] : {} });
   });
   await page.goto("/admin/users/new");
   const weekly = page.getByRole("checkbox", { name: "Weekly request limit" });

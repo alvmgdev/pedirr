@@ -14,6 +14,7 @@ All notable changes are recorded here. Versions follow [Semantic Versioning](htt
 - Requests that are already available no longer ask Hub about their event every five minutes; Sportarr is still asked whether the files are there.
 - The league list and this week's schedule come from Pedirr's own copy for everyone, administrators included, even when the copy is a few days old.
 - The server logs how long each catalog search took, without what was searched.
+- Platform administrators can create a reseller's clients: choose the environment when creating a user, or use "Create client" on the reseller's page. The reseller's rules apply: plans of its package and its number of clients.
 
 ## 2.5.0 - 2026-12-19
 
