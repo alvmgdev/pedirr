@@ -31,6 +31,7 @@ import { Infrastructure } from "./infrastructure";
 import { withWeeklyUsage } from "./requests/quota";
 import { AccountListQuery, accountFilters, accountOrder } from "./account-list";
 import { PLATFORM_TENANT } from "./tenants";
+import { ClientsService } from "./clients";
 
 export class UserUpdate {
   @ApiProperty({ required: false, enum: ["ADMIN", "USER"] })
@@ -77,6 +78,14 @@ export class UserUpdate {
   planId?: string | null;
 }
 export class UserCreate extends Credentials {
+  @ApiProperty({
+    required: false,
+    description:
+      'Where the account belongs: "platform" (default) or a reseller\'s ID, to create a client of it.',
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @Matches(/^(platform|[0-9a-f-]{36})$/)
+  tenantId?: string;
   @ApiProperty({ required: false, nullable: true, minimum: 0, maximum: 1000 })
   @ValidateIf((_, value) => value !== undefined && value !== null)
   @IsInt()
@@ -161,7 +170,8 @@ export class UsersService {
     }
     return user;
   }
-  async create(input: UserCreate) {
+  /** Creates a user of the platform; a reseller's clients are created by ClientsService. */
+  async create(input: Omit<UserCreate, "tenantId">) {
     const passwordHash = await argon2.hash(input.password, passwordOptions);
     try {
       return await this.infrastructure.db.user.create({
@@ -278,7 +288,10 @@ export class UsersService {
 @ApiTags("Administration")
 @Controller("admin")
 export class UsersController {
-  constructor(private readonly users: UsersService) {}
+  constructor(
+    private readonly users: UsersService,
+    private readonly clients: ClientsService,
+  ) {}
   @Get("users") list(@Query() query: UserPage) {
     return this.users.list(query);
   }
@@ -286,7 +299,11 @@ export class UsersController {
     return this.users.detail(id);
   }
   @Post("users") create(@Body() input: UserCreate) {
-    return this.users.create(input);
+    const { tenantId, ...account } = input;
+    // The reseller's own rules apply: plans of its package and its number of clients.
+    return tenantId && tenantId !== PLATFORM_TENANT
+      ? this.clients.create(tenantId, account)
+      : this.users.create(account);
   }
   @Patch("users/:id") update(@Param("id", ParseUUIDPipe) id: string, @Body() input: UserUpdate) {
     return this.users.update(id, input);

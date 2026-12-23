@@ -180,7 +180,14 @@ export function ResellerDetail({ user }: { user: User }) {
       ) : detail.error ? (
         <ErrorMessage error={detail.error} />
       ) : (
-        <ResellerEditor key={detail.data.id} reseller={detail.data} />
+        <>
+          <p>
+            <Link className="button-link" to={`/admin/users/new?tenant=${detail.data.id}`}>
+              {t("createResellerClient")}
+            </Link>
+          </p>
+          <ResellerEditor key={detail.data.id} reseller={detail.data} />
+        </>
       )}
     </>
   );

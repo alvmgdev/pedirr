@@ -130,9 +130,7 @@ test("a reseller administrator creates a client with a plan of its package", asy
 test("a reseller at its client limit cannot create more", async ({ page }) => {
   await resellerAdmin(page, 0);
   await page.goto("/k7x2p/admin");
-  await expect(
-    page.getByText("You have reached the number of clients you can have."),
-  ).toBeVisible();
+  await expect(page.getByText("The number of clients allowed has been reached.")).toBeVisible();
   await expect(page.getByRole("link", { name: "Create client" })).toHaveCount(0);
 });
 

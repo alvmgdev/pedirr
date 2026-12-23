@@ -165,6 +165,10 @@ export class ClientsService {
   }
   /** Creates a client within the reseller's limit; concurrent creations take turns. */
   async create(tenantId: string, input: ClientCreate) {
+    // Always there for a reseller's administrator; the platform's may name one that is not.
+    if (!(await this.infrastructure.db.tenant.count({ where: { id: tenantId } }))) {
+      throw new NotFoundException({ code: "RESELLER_NOT_FOUND", message: "Reseller not found" });
+    }
     await this.planOf(tenantId, input.planId);
     const passwordHash = await argon2.hash(input.password, passwordOptions);
     try {
