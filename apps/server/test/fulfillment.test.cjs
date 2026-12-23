@@ -102,3 +102,16 @@ test("only monitored missing event parts are searched, never parts already held 
     ["Early Prelims", "Prelims"],
   );
 });
+
+test("Hub is read on every run only for requests with something about to play or just over", () => {
+  const { playsSoon } = require("../dist/jobs/fulfillment");
+  const now = Date.parse("2026-12-23T12:00:00Z");
+  const at = (hours) => ({ scheduledStart: new Date(now + hours * 3600000).toISOString() });
+  for (const hours of [-47, -1, 0, 23]) {
+    assert.equal(playsSoon([at(500), at(hours)], now), true, `${hours}`);
+  }
+  assert.equal(playsSoon([at(-49), at(25)], now), false);
+  assert.equal(playsSoon([], now), false);
+  // Without a date there is no telling, so it is not left for hours.
+  assert.equal(playsSoon([{ scheduledStart: null }], now), true);
+});

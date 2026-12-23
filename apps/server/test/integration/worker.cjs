@@ -49,7 +49,8 @@ async function main() {
     shortId: "ev-100",
     leagueId: "league",
     name: "Fixture Final",
-    scheduledStart: "2020-01-01T12:00:00Z",
+    // Just played, so Hub is read on every run.
+    scheduledStart: new Date(Date.now() - 3600000).toISOString(),
   };
   const managerLeague = {
     id: 8,
