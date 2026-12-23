@@ -8,6 +8,7 @@ const argon2 = require("argon2");
 process.env.APP_ORIGIN = "http://localhost:3187";
 process.env.SESSION_SECRET = "test-secret-that-is-longer-than-thirty-two-characters";
 const { AuthController, AuthService, SecurityGuard, passwordOptions } = require("../dist/auth");
+const { ClientsService } = require("../dist/clients");
 const { UsersController, UsersService } = require("../dist/users");
 const { Infrastructure } = require("../dist/infrastructure");
 const { trustProxy } = require("../dist/config");
@@ -48,6 +49,7 @@ class TestModule {}
 Module({
   controllers: [AuthController, UsersController],
   providers: [
+    { provide: ClientsService, useValue: {} },
     AuthService,
     UsersService,
     { provide: Infrastructure, useValue: infrastructure },
