@@ -175,7 +175,7 @@ Migrations run automatically before the API and worker start.
 
 ### From 2.5 or earlier
 
-- Set `HUB_REQUESTS_PER_MINUTE=60` in your `.env`. Removing the line is only enough if you also update `compose.yaml`: older copies of that file fall back to the previous limit of 20.
+- **Upgrading to 2.6.0: if your `.env` says `HUB_REQUESTS_PER_MINUTE=20`, change it to `60`.** The old value keeps the old, too low limit. Deleting the line is only enough if you also update `compose.yaml`: older copies of that file fall back to 20. Apply it with `docker compose up -d`.
 - To change how many days are copied for search, add `CATALOG_PAST_DAYS` and `CATALOG_FUTURE_DAYS` to both files, as shown above. The defaults (30 and 90) need nothing.
 - The first copy of events takes a little over an hour in the background, and Pedirr works meanwhile.
 - Browsers now ask `https://sportarr.net` directly for events outside the copy. If your reverse proxy sets its own `Content-Security-Policy`, allow it in `connect-src`; otherwise nothing is needed.

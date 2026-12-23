@@ -2,15 +2,26 @@
 
 All notable changes are recorded here. Versions follow [Semantic Versioning](https://semver.org/); while the major version is 0, minor releases may include breaking changes.
 
-## Unreleased
+## 2.6.0 - 2026-12-23
 
-- Search finds much more at once. Pedirr now copies every team (over 22,000) and every league's events from a month ago to three months ahead, instead of three weeks of schedule. Words match in any order and without accents ("atletico real"), typing mistakes still find what was meant ("real madird"), initials find a league's events ("f1 bahrain", "epl"), exact names come first, major teams and leagues go before others that match as well ("united" starts with Manchester United), and events still to come go before past ones. The days copied can be changed with `CATALOG_PAST_DAYS` and `CATALOG_FUTURE_DAYS`. After upgrading, the first copy takes a little over an hour in the background; Pedirr works meanwhile.
+### Before you upgrade: the Hub limit goes from 20 to 60
+
+Earlier versions allowed 20 calls a minute to Sportarr Hub, which was too few and caused the "Pedirr has reached its catalog request limit" message. The new limit is 60, but **an `.env` that still says 20 keeps the old one**. Do one of these:
+
+- **Recommended:** set `HUB_REQUESTS_PER_MINUTE=60` in your `.env`. It works with any `compose.yaml`.
+- Or delete that line from your `.env`, but only if you also replace `compose.yaml` with this version's: older copies fall back to 20 when the line is missing.
+
+Then recreate the containers with `docker compose up -d`; a restart alone does not read the new value.
+
+### Changes
+
+- Search finds much more at once. Pedirr now copies every team (over 22,000) and every league's events from a month ago to three months ahead, instead of three weeks of schedule. Words match in any order and without accents ("atletico real"), typing mistakes still find what was meant ("real madird"), initials find a league's events ("f1 bahrain", "epl", "ucl"), exact names come first, major teams and leagues go before others that match as well ("united" starts with Manchester United), and events still to come go before past ones. The days copied can be changed with `CATALOG_PAST_DAYS` and `CATALOG_FUTURE_DAYS`. After upgrading, the first copy takes a little over an hour in the background; Pedirr works meanwhile.
 - Pages of copied events and teams open without waiting for Hub, and requesting such an event no longer depends on Hub answering at that moment.
 - Search as you type. Results appear moments after each pause, the previous ones stay until the next arrive, and every kind found shows how many there are. Leagues and teams take one row, with a button to show them all, so events stay close on phones. Pedirr's own copy answers, so searching no longer waits for Hub.
 - Events outside the copy are added from Hub once you stop typing. The browser asks Hub directly, so many people searching at once no longer share the server's limit; if it cannot, the server asks instead, and if that fails too the page offers to try again while keeping its results. Catalog pages use the same way out when the server is slow. **Hub (sportarr.net) therefore sees the IP address of whoever searches, and what they search.** A reverse proxy that sets its own `Content-Security-Policy` must allow `connect-src https://sportarr.net`.
 - A slow or failing Hub is now barely noticed. Pedirr keeps Hub's answers for three days and shows the last known one when Hub takes more than a second, fails or may not be called; the call goes on, so the next visit is up to date. With nothing to show, the page says so after five seconds instead of up to twenty, and no longer retries silently for a minute. After three failures in a row Pedirr leaves Hub alone for 30 seconds.
 - Fixed: searches by users on a plan were never served from the cache, so each one cost two calls to Hub even when repeated.
-- `HUB_REQUESTS_PER_MINUTE` now defaults to 60 instead of 20, with a ceiling of 1,500 calls an hour. Background work uses at most half, so it can no longer leave people with "Pedirr has reached its catalog request limit". **When upgrading, set `HUB_REQUESTS_PER_MINUTE=60` in your `.env`.** Removing the line is only enough if you also update `compose.yaml`, since older copies of that file fall back to 20.
+- `HUB_REQUESTS_PER_MINUTE` defaults to 60 instead of 20 (see above), with a ceiling of 1,500 calls an hour. Background work uses at most half, so it can no longer leave people without calls.
 - Requests for events more than a day away, or over for two days, ask Hub every six hours instead of every five minutes. Sportarr is still asked every five minutes, so statuses change as fast as before.
 - Requests that are already available no longer ask Hub about their event every five minutes; Sportarr is still asked whether the files are there.
 - The league list and this week's schedule come from Pedirr's own copy for everyone, administrators included, even when the copy is a few days old.
@@ -18,7 +29,6 @@ All notable changes are recorded here. Versions follow [Semantic Versioning](htt
 - Platform administrators can create a reseller's clients: choose the environment when creating a user, or use "Create client" on the reseller's page. The reseller's rules apply: plans of its package and its number of clients.
 - Requesting an event while Sportarr Hub does not answer no longer fails: the request is saved, shown as "Waiting" on top of the person's requests, and sent by the worker within about a minute of Hub coming back. The weekly limit and the plan are checked when it is sent; if it cannot be requested, or Hub is not back in seven days, the person is told why. Administrators see it, and are notified, once it is sent.
 - BullMQ 6 runs the background jobs. It takes over the existing queue as it is: scheduled, delayed and retrying jobs go on.
-- Searching for a league's exact initials shows its events before those that only start with the same letters: "ucl" is the Champions League before UCLA.
 
 ## 2.5.0 - 2026-12-19
 
