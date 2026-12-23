@@ -186,11 +186,15 @@ export class Schedule {
     throw new Error("Unreachable upcoming pagination");
   }
   private async searchEvents(leagues: Set<string> | null, key: string, similar: boolean) {
-    const called = similar ? new Map<string, string[]>() : await this.leaguesCalled(key);
+    const [called, exactly] = similar
+      ? [new Map<string, string[]>(), []]
+      : await Promise.all([this.leaguesCalled(key), this.leaguesNamed(key)]);
     const ofLeague = (word: string) => {
       const ids = called.get(word);
       return ids ? Prisma.sql`e."leagueId" = ANY(${ids})` : null;
     };
+    const text = Prisma.sql`e."searchText"`;
+    const order = similar ? likeness(text, key) : phrase(text, key);
     return similarly(this.infrastructure.db, similar, async (tx) => {
       const rows = await tx.$queryRaw<{ item: MetadataItem }[]>`
         SELECT e."item" FROM "HubEvent" e
@@ -201,7 +205,14 @@ export class Schedule {
               : matchesOr(Prisma.sql`e."searchText"`, key, ofLeague)
           }
           ${leagues ? Prisma.sql`AND e."leagueId" = ANY(${[...leagues]})` : Prisma.empty}
-        ORDER BY ${similar ? likeness(Prisma.sql`e."searchText"`, key) : phrase(Prisma.sql`e."searchText"`, key)},
+        ORDER BY ${
+          exactly.length
+            ? // Holding the words comes first, as Hub also calls the Premier League "England"; then
+              // "ucl" means the Champions League before anything starting with it, like UCLA.
+              Prisma.sql`(${order}) < 2 DESC, e."leagueId" = ANY(${exactly}) DESC,`
+            : Prisma.empty
+        }
+          ${order},
           -- What is on or still to come first, soonest first; then the past, latest first.
           COALESCE(e."scheduledStart" < now() - interval '4 hours', true),
           abs(extract(epoch FROM e."scheduledStart" - now())), e."id"
@@ -222,6 +233,13 @@ export class Schedule {
       GROUP BY w.word`;
     rows.forEach((row) => called.set(row.word, row.ids));
     return called;
+  }
+  /** The leagues whose name, or another they go by, is the whole search: "ucl", "nba". */
+  private async leaguesNamed(key: string) {
+    const rows = await this.infrastructure.db.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "HubLeague"
+      WHERE ' , ' || "searchText" || ' , ' LIKE ${`% , ${key} , %`}`;
+    return rows.map((row) => row.id);
   }
   /**
    * A team belongs to a plan through its own league or by playing in one of the plan's leagues:

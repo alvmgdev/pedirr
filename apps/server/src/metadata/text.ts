@@ -29,4 +29,7 @@ export const searchKey = (...parts: unknown[]) =>
  * query holds, tells a row called exactly that from one that merely mentions it.
  */
 export const searchText = (name: string, ...others: unknown[]) =>
-  `${searchKey(name)} , ${searchKey(...others)}`.trim();
+  `${searchKey(name)} , ${others
+    .map((other) => searchKey(other))
+    .filter(Boolean)
+    .join(" , ")}`.trim();

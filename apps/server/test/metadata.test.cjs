@@ -441,6 +441,8 @@ test("search text ignores case, accents and punctuation, and never holds a wildc
   assert.equal(searchKey("%%"), "");
   assert.equal(searchText("Real Madrid", "MAD"), "real madrid , mad");
   assert.equal(searchText("UFC"), "ufc ,");
+  // Each other name stands apart, so that one of them can be matched whole.
+  assert.equal(searchText("UEFA Cup", "UC", null, "", "Cup"), "uefa cup , uc , cup");
 });
 
 test("the list of every team is read with its other names, and is not cached", async () => {

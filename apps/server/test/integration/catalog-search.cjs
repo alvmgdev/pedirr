@@ -116,6 +116,23 @@ async function main() {
     assert.deepEqual((await search(null, "ucl bayern")).events, ["soon"]);
     assert.deepEqual((await search(null, "ucl atletico")).events, []);
     assert.deepEqual((await search(["liga"], "ucl")).events, []);
+    // A league called exactly that goes before what only starts with it, even if sooner, but not
+    // before what holds the word: Hub calls one league just "England".
+    await db.hubLeague.update({
+      where: { id: "cup" },
+      data: { searchText: searchText("UEFA Champions League", "UCL", "Anglia") },
+    });
+    await db.hubEvent.createMany({
+      data: [
+        event("ucla", "UCLA vs Fresno", "liga", null, null, 1),
+        event("national", "Anglia vs Wales", "liga", null, null, 2),
+        event("national-late", "Anglia vs Scotland", "liga", null, null, 9),
+      ],
+    });
+    assert.deepEqual((await search(null, "ucl")).events, ["soon", "ucla"]);
+    assert.deepEqual((await search(null, "ucla")).events, ["ucla"]);
+    assert.deepEqual((await search(null, "anglia")).events, ["national", "national-late", "soon"]);
+    await db.hubEvent.deleteMany({ where: { id: { in: ["ucla", "national", "national-late"] } } });
     // Major teams, which Hub numbered first, go before others that match as well.
     assert.deepEqual((await search(null, "madrid")).teams.slice(0, 2), ["atm", "rm"]);
     // Up to three letters must start a word.
