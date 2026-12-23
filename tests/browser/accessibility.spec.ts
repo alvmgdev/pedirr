@@ -153,6 +153,16 @@ for (const [locale, theme] of [
         body = { items: [] };
       } else if (path.endsWith("/catalog/events/event-1")) {
         body = event;
+      } else if (path.endsWith("/requests/waiting")) {
+        body = [null, "WEEKLY_LIMIT_REACHED"].map((error, index) => ({
+          id: `waiting-${index}`,
+          kind: "event",
+          identifier: `waiting-event-${index}`,
+          title: `Reds vs Blues ${index}`,
+          parts: [],
+          error,
+          createdAt: "2026-11-07T10:00:00Z",
+        }));
       } else if (path.endsWith("/requests/lookup")) {
         body = { state: "missing" };
       } else if (path.endsWith("/requests/parts")) {

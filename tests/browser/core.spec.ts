@@ -57,7 +57,7 @@ test("login, catalog request and Spanish mobile layout", async ({ page }) => {
     } else if (path.endsWith("/requests/lookup")) {
       body = { state: "missing" };
     } else if (path.endsWith("/requests") && route.request().method() === "POST") {
-      expect(route.request().postDataJSON()).toEqual({
+      expect(route.request().postDataJSON()).toMatchObject({
         kind: "event",
         identifier: "event-1",
       });

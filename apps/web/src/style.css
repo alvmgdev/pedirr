@@ -1122,6 +1122,19 @@ form > .button-link {
   min-height: 18px;
   accent-color: var(--accent-ink);
 }
+.waiting-list {
+  margin-bottom: 18px;
+}
+.waiting-actions {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.request-row h2 a {
+  color: inherit;
+}
 .request-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
@@ -1197,6 +1210,8 @@ form > .button-link {
   background: var(--danger-bg);
   color: var(--danger-ink);
 }
+.status-waiting,
+.status-not_sent,
 .status-pending {
   background: var(--pending-bg);
   color: var(--pending-ink);

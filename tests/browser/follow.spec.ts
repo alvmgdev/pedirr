@@ -72,7 +72,7 @@ test("someone else's whole-event request can be followed from its page", async (
   const posts = await fixtures(page, structuredClone(base));
   await page.goto(`/requests/${base.id}`);
   await page.getByRole("button", { name: "Follow this request" }).click();
-  await expect.poll(() => posts).toEqual([{ kind: "event", identifier: "ufc-334" }]);
+  await expect.poll(() => posts).toMatchObject([{ kind: "event", identifier: "ufc-334" }]);
   await expect(page.getByRole("button", { name: "Follow this request" })).toHaveCount(0);
 });
 
@@ -87,7 +87,7 @@ test("someone else's request with parts asks which parts to follow", async ({ pa
   await dialog.getByRole("button", { name: "Request 1 part" }).click();
   await expect
     .poll(() => posts)
-    .toEqual([{ kind: "event", identifier: "ufc-334", parts: ["Main Card"] }]);
+    .toMatchObject([{ kind: "event", identifier: "ufc-334", parts: ["Main Card"] }]);
   await expect(dialog).toHaveCount(0);
 });
 

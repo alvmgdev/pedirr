@@ -26,6 +26,7 @@ import {
 } from "./ui";
 import { readCatalog } from "./hub";
 import { useCatalogSearch } from "./search";
+import { CancelWaiting, hubIsDown, useWaiting } from "./waiting";
 
 /** Shorter texts match nearly everything. */
 const MIN_SEARCH_LENGTH = 2;
@@ -499,6 +500,22 @@ export function CatalogDetail({ user }: { user: User }) {
     enabled: valid && mayRequest && ["season", "event"].includes(kind),
     staleTime: 15000,
   });
+  // Made while Hub did not answer: it is sent by the server, and cannot be asked for twice.
+  const waiting = useWaiting();
+  const waitingRow = waiting.data?.find(
+    (row) => row.kind === kind && row.identifier === id && !row.error,
+  );
+  const wasWaiting = useRef(false);
+  const { refetch: refetchAvailability } = availability;
+  const { refetch: refetchParts } = parts;
+  useEffect(() => {
+    if (wasWaiting.current && !waitingRow) {
+      void refetchAvailability();
+      void refetchParts();
+    }
+    wasWaiting.current = Boolean(waitingRow);
+  }, [waitingRow, refetchAvailability, refetchParts]);
+  const hubDown = hubIsDown(availability.error);
   const [choosing, setChoosing] = useState(false);
   const byParts = parts.data?.supported === true;
   // Only starting a request uses the weekly limit; following one never does.
@@ -506,16 +523,23 @@ export function CatalogDetail({ user }: { user: User }) {
   const exhausted = quota.data?.remaining === 0;
   const request = useMutation({
     mutationFn: (chosen?: string[]) =>
-      api<{ request: { id: string } | null; available?: boolean }>("/requests", "POST", {
-        kind,
-        identifier: id,
-        ...(chosen ? { parts: chosen } : {}),
-      }),
+      api<{ request: { id: string } | null; available?: boolean; waiting?: boolean }>(
+        "/requests",
+        "POST",
+        {
+          kind,
+          identifier: id,
+          // Names it in the list should it have to wait for Hub.
+          ...(detail.data ? { title: detail.data.name.slice(0, 300) } : {}),
+          ...(chosen ? { parts: chosen } : {}),
+        },
+      ),
     onSettled: () => void client.invalidateQueries({ queryKey: ["quota"] }),
     onSuccess: (result) => {
       setChoosing(false);
       void client.invalidateQueries({ queryKey: ["requests"] });
       void client.invalidateQueries({ queryKey: ["parts", kind, id] });
+      void client.invalidateQueries({ queryKey: ["waiting"] });
       if (result.request) {
         navigate("/requests/" + result.request.id);
       } else if (result.available) {
@@ -588,9 +612,15 @@ export function CatalogDetail({ user }: { user: User }) {
               <p role="status" className="notice">
                 {t("seasonRequestsNotAllowed")}
               </p>
-            ) : availability.isPending ? (
+            ) : waitingRow ? (
+              <>
+                <Status value="WAITING" />
+                <p role="status">{t("waitingHelp")}</p>
+                <CancelWaiting row={waitingRow} />
+              </>
+            ) : availability.isPending || waiting.isPending ? (
               <Loading />
-            ) : availability.error ? (
+            ) : availability.error && !hubDown ? (
               <>
                 <ErrorMessage error={availability.error} />
                 <button className="quiet" onClick={() => void availability.refetch()}>
@@ -650,6 +680,12 @@ export function CatalogDetail({ user }: { user: User }) {
                   )}
                 </button>
                 <p>{t(kind === "season" ? "scopeNote" : "requestHelp")}</p>
+                {hubDown && (
+                  <p role="status" className="notice">
+                    {t("hubDownHelp")}
+                    {kind === "event" && ` ${t("hubDownParts")}`}
+                  </p>
+                )}
                 <QuotaNote quota={quota.data} user={user} />
                 {availability.data?.reason === "not_configured" && (
                   <p>{t("managerNotConfigured")}</p>

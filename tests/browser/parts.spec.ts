@@ -124,7 +124,9 @@ test("requesting a fight card asks for its parts with Sportarr's defaults", asyn
   await option("Prelims").check();
   await confirm.click();
   await expect(page).toHaveURL(/requests\/request-1$/);
-  expect(posts).toEqual([{ kind: "event", identifier: "ufc-1", parts: ["Prelims"] }]);
+  expect(posts).toEqual([
+    { kind: "event", identifier: "ufc-1", title: event.name, parts: ["Prelims"] },
+  ]);
 });
 
 test("the parts dialog is usable on a phone in Spanish and closes without requesting", async ({

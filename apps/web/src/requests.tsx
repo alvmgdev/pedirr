@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -26,6 +26,7 @@ import {
 } from "./ui";
 import { ReportIssue, RequestIssueList } from "./issues";
 import { useResellers } from "./resellers";
+import { useWaiting, WaitingList } from "./waiting";
 type Subscriber = NonNullable<RequestRecord["subscribers"]>[number];
 /**
  * Followers grouped by environment, in order of who asked first. With a single environment
@@ -84,6 +85,17 @@ export function Requests({ user }: { user: User }) {
     placeholderData: (previous) => previous,
   });
   const change = list.set;
+  // The person's own, on top of the unfiltered list; nobody else sees them.
+  const waiting = useWaiting();
+  const narrowed = ["q", "status", "environment"].some((key) => list.get(key));
+  const waitingRows = page === 1 && !narrowed ? (waiting.data ?? []) : [];
+  // What stops waiting has usually just become a request.
+  const waitingCount = waiting.data?.length;
+  useEffect(() => {
+    if (waitingCount !== undefined) {
+      void client.invalidateQueries({ queryKey: ["requests"] });
+    }
+  }, [waitingCount]);
   return (
     <>
       <PageHeader title={t("requests")}>
@@ -141,6 +153,7 @@ export function Requests({ user }: { user: User }) {
           </label>
         </div>
       </div>
+      <WaitingList rows={waitingRows} />
       {result.isPending ? (
         <Loading />
       ) : result.error ? (
@@ -167,7 +180,7 @@ export function Requests({ user }: { user: User }) {
               <Status value={request.subscription?.status ?? request.status} />
             </Link>
           ))}
-          {!result.data?.items.length && (
+          {!result.data?.items.length && !waitingRows.length && (
             <p className="empty">
               {t(
                 ["q", "status", "mine", "environment"].some((key) => list.get(key))

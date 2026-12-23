@@ -16,6 +16,7 @@ All notable changes are recorded here. Versions follow [Semantic Versioning](htt
 - The league list and this week's schedule come from Pedirr's own copy for everyone, administrators included, even when the copy is a few days old.
 - The server logs how long each catalog search took, without what was searched.
 - Platform administrators can create a reseller's clients: choose the environment when creating a user, or use "Create client" on the reseller's page. The reseller's rules apply: plans of its package and its number of clients.
+- Requesting an event while Sportarr Hub does not answer no longer fails: the request is saved, shown as "Waiting" on top of the person's requests, and sent by the worker within about a minute of Hub coming back. The weekly limit and the plan are checked when it is sent; if it cannot be requested, or Hub is not back in seven days, the person is told why. Administrators see it, and are notified, once it is sent.
 
 ## 2.5.0 - 2026-12-19
 
