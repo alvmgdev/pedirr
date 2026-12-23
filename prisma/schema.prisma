@@ -55,6 +55,7 @@ model User {
   subscriptions      RequestSubscriber[]
   issues             Issue[]             @relation("IssueReporter")
   issueComments      IssueComment[]
+  waitingRequests    WaitingRequest[]
 
   @@unique([tenantId, email])
 }
@@ -136,6 +137,24 @@ model RequestSubscriber {
 
   @@id([requestId, userId])
   @@index([userId, createdAt])
+}
+
+/// A request made while Hub did not answer, sent by the worker once it does.
+model WaitingRequest {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind        String
+  identifier  String
+  title       String
+  parts       String[] @default([])
+  /// Why it could not be sent, kept until its owner dismisses it.
+  error       String?
+  attemptedAt DateTime @default(now())
+  createdAt   DateTime @default(now())
+
+  @@unique([userId, kind, identifier])
+  @@index([error, attemptedAt])
 }
 
 model RequestHistory {

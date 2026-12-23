@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  Req,
+} from "@nestjs/common";
 import { ApiProperty, ApiTags } from "@nestjs/swagger";
 import {
   ArrayMaxSize,
@@ -17,6 +27,7 @@ import { Type } from "class-transformer";
 import { RequestStatus } from "@prisma/client";
 import { Admin, AuthRequest, AuthService } from "../auth";
 import { RequestsService } from "./service";
+import { WaitingRequests } from "./waiting";
 
 export class RequestTargetQuery {
   @ApiProperty({ enum: ["season", "event"] }) @IsIn(["season", "event"]) kind!: "season" | "event";
@@ -36,6 +47,15 @@ export class CreateRequest extends RequestTargetQuery {
   @IsString({ each: true })
   @MaxLength(60, { each: true })
   parts?: string[];
+  @ApiProperty({
+    required: false,
+    maxLength: 300,
+    description: "The content's name, shown to its owner if the request has to wait for Hub.",
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsString()
+  @MaxLength(300)
+  title?: string;
 }
 export class RequestList {
   @ApiProperty({ required: false, default: 1 })
@@ -90,9 +110,10 @@ export class RequestsController {
   constructor(
     private readonly requests: RequestsService,
     private readonly auth: AuthService,
+    private readonly waiting: WaitingRequests,
   ) {}
   @Post() create(@Body() input: CreateRequest, @Req() req: AuthRequest) {
-    return this.requests.create(input, req.viewer!);
+    return this.waiting.submit(input, req.viewer!);
   }
   @Get() list(@Query() query: RequestList, @Req() req: AuthRequest) {
     return this.requests.list(req.viewer!, query.page, query.status, query.mine === "true", {
@@ -111,6 +132,15 @@ export class RequestsController {
   }
   @Get("quota") quota(@Req() req: AuthRequest) {
     return this.requests.quota(req.viewer!);
+  }
+  @Get("waiting") listWaiting(@Req() req: AuthRequest) {
+    return this.waiting.list(req.viewer!);
+  }
+  @Delete("waiting/:id") cancelWaiting(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Req() req: AuthRequest,
+  ) {
+    return this.waiting.cancel(req.viewer!, id);
   }
   @Get(":id") detail(@Param("id", ParseUUIDPipe) id: string, @Req() req: AuthRequest) {
     return this.requests.detail(id, req.viewer!);
