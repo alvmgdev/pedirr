@@ -1,6 +1,7 @@
 import { BadGatewayException, HttpException } from "@nestjs/common";
 import { Prisma, RequestStatus } from "@prisma/client";
 import { createHash, randomUUID } from "node:crypto";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { Infrastructure } from "../infrastructure";
 import { MetadataItem, MetadataProvider } from "../metadata/provider";
 import { parseItem } from "../metadata/hub";
@@ -141,6 +142,18 @@ export function aggregateStatus(
   }
   return events.some((event) => event.downloading) ? "DOWNLOADING" : "APPROVED";
 }
+type Plan = { league: MetadataItem; events: MetadataItem[]; closed: boolean };
+/** Around its start an event may move or be cancelled, so Hub is read on every run. */
+const NEAR_BEFORE_MS = 86400000;
+const NEAR_AFTER_MS = 2 * 86400000;
+/** Otherwise what Hub said is good for this long; Sportarr is still asked on every run. */
+const FAR_SECONDS = 6 * 3600;
+/** Whether any event is about to start, on, or just over, or has no date to tell. */
+export const playsSoon = (events: MetadataItem[], now = Date.now()) =>
+  events.some((event) => {
+    const start = Date.parse(event.scheduledStart ?? "");
+    return !(start > now + NEAR_BEFORE_MS || start < now - NEAR_AFTER_MS);
+  });
 export class Fulfillment {
   constructor(
     private readonly infrastructure: Infrastructure,
@@ -152,7 +165,29 @@ export class Fulfillment {
     // How long one run waits for Sportarr to import events it was just asked to refresh.
     private readonly importWait = { attempts: 6, delayMs: 5000 },
   ) {}
-  private async plan(scopeValue: Prisma.JsonValue, status: RequestStatus) {
+  /**
+   * What Hub says of a request, read again only every few hours while nothing in it plays soon:
+   * requests are checked every five minutes, and an event weeks away hardly ever changes.
+   */
+  private async plan(id: string, scope: Prisma.JsonValue, status: RequestStatus): Promise<Plan> {
+    const { redis } = this.infrastructure;
+    const key = `pedirr:request-plan:${id}`;
+    const saved = await redis.get(key);
+    if (saved) {
+      const plan = JSON.parse(gunzipSync(Buffer.from(saved, "base64")).toString()) as Plan;
+      if (!playsSoon(plan.events)) {
+        return plan;
+      }
+    }
+    const plan = await this.readPlan(scope, status);
+    if (!playsSoon(plan.events)) {
+      // Compressed: a whole season is over a thousand events.
+      const value = gzipSync(JSON.stringify(plan)).toString("base64");
+      await redis.set(key, value, "EX", FAR_SECONDS);
+    }
+    return plan;
+  }
+  private async readPlan(scopeValue: Prisma.JsonValue, status: RequestStatus): Promise<Plan> {
     const scope = scopeValue as Record<string, unknown>;
     if (!scope || scope.provider !== "hub" || !["event", "season"].includes(String(scope.kind))) {
       throw conflict();
@@ -265,7 +300,7 @@ export class Fulfillment {
             lost = true;
           });
       }, 10000);
-      const plan = await this.plan(request.scope, request.status);
+      const plan = await this.plan(request.id, request.scope, request.status);
       const events = plan.events.filter(
         (event) => event.isActive !== false && event.status !== "cancelled",
       );

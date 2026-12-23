@@ -19,7 +19,8 @@ async function main() {
       shortId: "ev-100",
       name: "Game",
       leagueId: "league",
-      scheduledStart: "2020-01-01T12:00:00Z",
+      // On right now, so Hub is read on every run.
+      scheduledStart: new Date(Date.now() - 3600000).toISOString(),
     };
     const entity = await db.catalogEntity.create({
       data: { kind: "EVENT", title: "Game", metadata: event },
@@ -168,6 +169,23 @@ async function main() {
     await worker.run(request.id);
     assert.equal(searchedParts.length, 2, "part searches share the retry interval");
     partFiles = null;
+    // Weeks before it plays Hub is read once every six hours, while Sportarr is asked every time;
+    // a day before, on every run again.
+    const plans = () => [...values.keys()].filter((key) => key.startsWith("pedirr:request-plan:"));
+    const soon = event.scheduledStart;
+    event.scheduledStart = new Date(Date.now() + 20 * 86400000).toISOString();
+    const readsBefore = hubReads;
+    for (let run = 0; run < 3; run++) {
+      await worker.run(request.id);
+    }
+    assert.equal(hubReads, readsBefore + 1);
+    assert.equal(plans().length, 1);
+    values.delete(plans()[0]);
+    event.scheduledStart = soon;
+    await worker.run(request.id);
+    await worker.run(request.id);
+    assert.equal(hubReads, readsBefore + 3);
+    assert.equal(plans().length, 0);
     const previousWrites = writes;
     event.leagueId = "another-league";
     await assert.rejects(worker.run(request.id));
